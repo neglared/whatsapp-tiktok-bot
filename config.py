@@ -47,6 +47,9 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 # Telegram accepte les fichiers jusqu'a 50 Mo.
 TELEGRAM_MAX_MB = int(os.getenv("TELEGRAM_MAX_MB", "48"))
 
+# Lien de la chaine WhatsApp (annonces). Ajoute au message d'aide s'il est rempli.
+CHANNEL_URL = os.getenv("CHANNEL_URL", "").strip()
+
 
 def check_config() -> list[str]:
     """Retourne la liste des réglages manquants."""

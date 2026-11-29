@@ -65,6 +65,9 @@ HELP_TEXT = (
     "Exemple :\nhttps://www.tiktok.com/@compte/video/1234567890"
 )
 
+if config.CHANNEL_URL:
+    HELP_TEXT += f"\n\n📢 Annonces et mises à jour :\n{config.CHANNEL_URL}"
+
 DAILY_TEXT = (
     "🌙 Le bot a atteint sa limite gratuite du jour.\n"
     "Reviens demain : ça se remet à zéro à minuit (heure d'Haïti)."
