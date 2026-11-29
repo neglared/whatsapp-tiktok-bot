@@ -32,6 +32,9 @@ DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "0"))
 MONTHLY_LIMIT = int(os.getenv("MONTHLY_LIMIT", "1000"))
 # Anti-spam : messages acceptes par personne et par heure (invisible en usage normal).
 RATE_PER_HOUR = int(os.getenv("RATE_PER_HOUR", "20"))
+# Si le traitement depasse ce nombre de secondes, on previent le client.
+# 0 = jamais (economise les messages).
+SLOW_ACK_SECONDS = int(os.getenv("SLOW_ACK_SECONDS", "25"))
 # Fichier ou le compteur est sauvegarde.
 QUOTA_FILE = os.getenv("QUOTA_FILE", os.path.join(WORK_DIR, "quota.json"))
 

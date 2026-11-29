@@ -269,10 +269,24 @@ def send_document(to: str, media_id: str, filename: str) -> bool:
 # --------------------------------------------------------------------------
 #  Traitement d'une demande
 # --------------------------------------------------------------------------
+def _slow_ack(done: threading.Event, sender: str) -> None:
+    """Prévient le client une seule fois si le traitement traîne."""
+    if done.wait(config.SLOW_ACK_SECONDS):
+        return
+    log.info("Traitement long : message d'attente envoyé")
+    send_text(sender, "⏳ Ta vidéo arrive, encore quelques secondes…")
+
+
 def process(sender: str, url: str) -> None:
     if not _slots.acquire(timeout=120):
         send_text(sender, "⏳ Trop de demandes en même temps. Réessaie dans un instant.")
         return
+
+    # Si la vidéo met du temps (grosse vidéo, réseau lent), on rassure le client
+    # une seule fois. Annulé dès que le traitement se termine.
+    done = threading.Event()
+    if config.SLOW_ACK_SECONDS:
+        threading.Thread(target=_slow_ack, args=(done, sender), daemon=True).start()
 
     # Vidéo déjà envoyée récemment : on renvoie la même sans la retélécharger.
     known = cached_media(url)
@@ -280,6 +294,7 @@ def process(sender: str, url: str) -> None:
         log.info("Vidéo déjà en cache, renvoi direct")
         if send_video(sender, known):
             mark_sent(sender, url)
+            done.set()
             _slots.release()
             return
 
@@ -341,6 +356,7 @@ def process(sender: str, url: str) -> None:
             reason = "Je n'ai pas réussi à télécharger cette vidéo. Réessaie dans un instant."
         send_text(sender, f"❌ {reason}")
     finally:
+        done.set()
         _slots.release()
         shutil.rmtree(workdir, ignore_errors=True)
 

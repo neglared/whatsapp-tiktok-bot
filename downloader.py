@@ -67,8 +67,10 @@ def _ydl_options(workdir: str) -> dict:
     options = {
         "outtmpl": os.path.join(workdir, "%(id)s.%(ext)s"),
         "format": (
+            "best[height<=720][ext=mp4][vcodec^=h264]/"
+            "bestvideo[height<=720][vcodec^=h264]+bestaudio/"
+            "best[height<=720][ext=mp4]/"
             "best[ext=mp4][vcodec^=h264]/"
-            "bestvideo[vcodec^=h264]+bestaudio/"
             "best[ext=mp4]/best"
         ),
         "merge_output_format": "mp4",
@@ -298,6 +300,26 @@ def _download_with_session(
                     handle.write(chunk)
 
 
+def _link_size(session: requests.Session, link: str, referer: str) -> int | None:
+    """Taille annoncée d'un fichier vidéo, sans le télécharger entièrement."""
+    headers = {
+        "Accept": "*/*",
+        "Referer": referer or "https://www.tiktok.com/",
+        "Range": "bytes=0-0",
+    }
+    try:
+        with session.get(link, headers=headers, stream=True, timeout=10) as r:
+            content_range = r.headers.get("Content-Range", "")
+            if "/" in content_range:
+                return int(content_range.rsplit("/", 1)[1])
+            length = r.headers.get("Content-Length")
+            if length:
+                return int(length)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def _page_scrape(url: str, workdir: str) -> str:
     """Extrait la vidéo en lisant directement les données de la page TikTok.
 
@@ -322,12 +344,29 @@ def _page_scrape(url: str, workdir: str) -> str:
 
     log.info("page TikTok : %d lien(s) vidéo trouvé(s)", len(links))
 
+    # On privilégie la plus petite version : elle tient dans WhatsApp sans
+    # recompression, ce qui évite de faire tourner ffmpeg sur le serveur
+    # (mémoire limitée sur l'offre gratuite).
+    candidates: list[tuple[int, int, str]] = []
+    for index, link in enumerate(links[:8]):
+        size = _link_size(session, link, response.url)
+        if size is None:
+            size = 50 * 1024 * 1024  # taille inconnue : on la met en dernier
+        if size > 80 * 1024 * 1024:
+            continue
+        candidates.append((size, index, link))
+
+    if not candidates:
+        candidates = [(0, i, link) for i, link in enumerate(links[:6])]
+    candidates.sort()
+
     errors = []
-    for index, link in enumerate(links[:6]):
+    for size, index, link in candidates:
         path = os.path.join(workdir, f"page_{index}.mp4")
         try:
             _download_with_session(session, link, response.url, path)
             if os.path.getsize(path) > 20_000:
+                log.info("page TikTok : lien %d retenu (%d Ko annoncés)", index, size // 1024)
                 return path
             errors.append(f"lien {index} trop petit")
         except Exception as exc:  # noqa: BLE001
@@ -374,6 +413,24 @@ def _probe(path: str) -> str:
     return result.stderr.decode("utf-8", "ignore")
 
 
+def _limit_memory() -> None:
+    """Plafonne la mémoire du processus ffmpeg (Linux uniquement).
+
+    Sur l'offre gratuite de Render (512 Mo), un ffmpeg trop gourmand fait
+    tuer tout le conteneur : le bot redémarre et le client n'a jamais sa
+    vidéo. Avec cette limite, ffmpeg échoue proprement et le bot continue.
+    """
+    if os.name != "posix":
+        return
+    try:
+        import resource
+
+        limit = int(os.getenv("FFMPEG_MEM_MB", "350")) * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _transcode(src: str, dst: str, height: int | None, crf: int) -> None:
     cmd = [_ffmpeg_exe(), "-y", "-i", src]
     if height:
@@ -382,7 +439,12 @@ def _transcode(src: str, dst: str, height: int | None, crf: int) -> None:
         "-c:v",
         "libx264",
         "-preset",
-        "veryfast",
+        "ultrafast",
+        # Un seul thread : moins de mémoire, indispensable sur un serveur gratuit.
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
         "-crf",
         str(crf),
         "-profile:v",
@@ -401,7 +463,8 @@ def _transcode(src: str, dst: str, height: int | None, crf: int) -> None:
         cmd,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        timeout=600,
+        timeout=240,
+        preexec_fn=_limit_memory if os.name == "posix" else None,
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -421,8 +484,14 @@ def prepare_for_whatsapp(path: str, max_mb: int, workdir: str) -> str:
     if video_ok and audio_ok and size_ok:
         return path
 
+    # Fichier énorme : on ne tente pas la conversion, le serveur gratuit
+    # manquerait de mémoire. L'appelant préviendra l'utilisateur.
+    if os.path.getsize(path) > 60 * 1024 * 1024:
+        log.info("Fichier trop lourd pour conversion : %d Mo", os.path.getsize(path) // 1048576)
+        return path
+
     # On convertit. D'abord en gardant la résolution, puis en réduisant si besoin.
-    presets: list[tuple[int | None, int]] = [(None, 23), (720, 28), (540, 30), (480, 32), (360, 34)]
+    presets: list[tuple[int | None, int]] = [(720, 30), (540, 32), (480, 34), (360, 36)]
     best = path
     for index, (height, crf) in enumerate(presets):
         out = os.path.join(workdir, f"conv_{index}.mp4")
