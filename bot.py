@@ -415,6 +415,35 @@ def signature_ok() -> bool:
     return hmac.compare_digest(expected, received)
 
 
+# Dernières informations envoyées par Meta dans un webhook (numéro, compte).
+_last_meta: dict = {}
+_meta_lock = threading.Lock()
+
+
+def remember_meta(value: dict) -> None:
+    """Mémorise phone_number_id / display_phone_number vus dans un webhook.
+
+    Sert à retrouver automatiquement l'ID du numéro sans passer par le
+    tableau de bord Meta.
+    """
+    meta = value.get("metadata") or {}
+    if not meta:
+        return
+    with _meta_lock:
+        _last_meta.update(meta)
+        _last_meta["seen_at"] = time.time()
+    log.info("Meta metadata : %s", meta)
+
+
+@app.get("/meta")
+def meta_info():
+    """Dernier phone_number_id vu (protégé par le mot de vérification)."""
+    if request.args.get("token") != config.VERIFY_TOKEN:
+        abort(403)
+    with _meta_lock:
+        return dict(_last_meta)
+
+
 @app.get("/")
 def health() -> str:
     return f"bot ok | {QUOTA.summary()}"
@@ -547,6 +576,7 @@ def webhook():
         for entry in data.get("entry", []):
             for change in entry.get("changes", []):
                 value = change.get("value", {})
+                remember_meta(value)
                 for status in value.get("statuses", []):
                     log.info(
                         "Statut %s : %s %s",
