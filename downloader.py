@@ -237,6 +237,57 @@ def _unescape(text: str) -> str:
     return text.replace("\\u002F", "/").replace("\\/", "/")
 
 
+def _page_json(html: str) -> dict | None:
+    """Retourne les données JSON embarquées dans la page TikTok."""
+    for script_id in (
+        "__UNIVERSAL_DATA_FOR_REHYDRATION__",
+        "SIGI_STATE",
+        "__NEXT_DATA__",
+    ):
+        match = re.search(
+            r'<script id="' + script_id + r'"[^>]*>(.*?)</script>', html, re.S
+        )
+        if not match:
+            continue
+        try:
+            data = json.loads(match.group(1))
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _bitrate_variants(node, out: list[dict]) -> None:
+    """Récupère les variantes proposées par TikTok : codec, taille, lien.
+
+    TikTok publie plusieurs fichiers pour la même vidéo (h264, hevc, 540p,
+    720p, 1080p...). Choisir un h264 assez léger évite toute conversion :
+    c'est ce qui fait la différence sur un serveur à mémoire limitée.
+    """
+    if isinstance(node, dict):
+        play = node.get("PlayAddr")
+        if isinstance(play, dict):
+            urls = play.get("UrlList") or []
+            url = next(
+                (u for u in urls if isinstance(u, str) and u.startswith("http")),
+                None,
+            )
+            if url:
+                codec = str(node.get("CodecType") or play.get("CodecType") or "").lower()
+                raw_size = node.get("DataSize") or play.get("DataSize") or 0
+                try:
+                    size = int(raw_size)
+                except (TypeError, ValueError):
+                    size = 0
+                out.append({"codec": codec, "size": size, "url": url})
+        for value in node.values():
+            _bitrate_variants(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            _bitrate_variants(value, out)
+
+
 def _video_links_from_html(html: str) -> list[str]:
     """Extrait les liens de vidéo depuis la page TikTok, sans JS challenge."""
     urls: list[str] = []
@@ -344,9 +395,39 @@ def _page_scrape(url: str, workdir: str) -> str:
 
     log.info("page TikTok : %d lien(s) vidéo trouvé(s)", len(links))
 
-    # On privilégie la plus petite version : elle tient dans WhatsApp sans
-    # recompression, ce qui évite de faire tourner ffmpeg sur le serveur
-    # (mémoire limitée sur l'offre gratuite).
+    # 1) Le meilleur cas : TikTok propose une version H.264 assez légère.
+    #    Aucun téléchargement inutile, aucune conversion (donc pas de risque
+    #    de saturer la mémoire du serveur).
+    limit_bytes = 15 * 1024 * 1024
+    data = _page_json(html) or {}
+    variants: list[dict] = []
+    _bitrate_variants(data, variants)
+
+    seen: set[str] = set()
+    light_h264 = []
+    for variant in variants:
+        url = variant["url"]
+        if url in seen:
+            continue
+        seen.add(url)
+        if "h264" in variant["codec"] and 0 < variant["size"] <= limit_bytes:
+            light_h264.append(variant)
+    light_h264.sort(key=lambda v: v["size"])
+
+    for index, variant in enumerate(light_h264[:4]):
+        path = os.path.join(workdir, f"h264_{index}.mp4")
+        try:
+            _download_with_session(session, variant["url"], response.url, path)
+            if os.path.getsize(path) > 20_000:
+                log.info(
+                    "page TikTok : version H.264 %d Ko retenue (aucune conversion)",
+                    variant["size"] // 1024,
+                )
+                return path
+        except Exception as exc:  # noqa: BLE001
+            log.info("version H.264 %d échouée : %s", index, str(exc)[:100])
+
+    # 2) Sinon : la plus petite version disponible (conversion ensuite si besoin).
     candidates: list[tuple[int, int, str]] = []
     for index, link in enumerate(links[:8]):
         size = _link_size(session, link, response.url)
@@ -425,14 +506,14 @@ def _limit_memory() -> None:
     try:
         import resource
 
-        limit = int(os.getenv("FFMPEG_MEM_MB", "350")) * 1024 * 1024
+        limit = int(os.getenv("FFMPEG_MEM_MB", "400")) * 1024 * 1024
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     except Exception:  # noqa: BLE001
         pass
 
 
 def _transcode(src: str, dst: str, height: int | None, crf: int) -> None:
-    cmd = [_ffmpeg_exe(), "-y", "-i", src]
+    cmd = [_ffmpeg_exe(), "-y", "-threads", "1", "-i", src]
     if height:
         cmd += ["-vf", f"scale=-2:{height}"]
     cmd += [
@@ -487,23 +568,61 @@ def prepare_for_whatsapp(path: str, max_mb: int, workdir: str) -> str:
     # Fichier énorme : on ne tente pas la conversion, le serveur gratuit
     # manquerait de mémoire. L'appelant préviendra l'utilisateur.
     if os.path.getsize(path) > 60 * 1024 * 1024:
+        if not video_ok:
+            raise RuntimeError("format vidéo non compatible (hevc) : conversion impossible")
         log.info("Fichier trop lourd pour conversion : %d Mo", os.path.getsize(path) // 1048576)
         return path
 
-    # On convertit. D'abord en gardant la résolution, puis en réduisant si besoin.
-    presets: list[tuple[int | None, int]] = [(720, 30), (540, 32), (480, 34), (360, 36)]
+    # On convertit. HEVC (iPhone / TikTok récent) est très gourmand à décoder :
+    # on vise petit d'emblée. H.264 trop lourd : on peut garder plus de détails.
+    if video_ok:
+        presets: list[tuple[int | None, int]] = [(720, 30), (540, 32), (480, 34), (360, 36)]
+    else:
+        presets = [(480, 30), (360, 32)]
+
     best = path
     for index, (height, crf) in enumerate(presets):
         out = os.path.join(workdir, f"conv_{index}.mp4")
         try:
             _transcode(path, out, height, crf)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "Conversion %sp échouée : %s", height, str(exc)[-200:].replace("\n", " ")
+            )
             continue
         if os.path.getsize(out) <= limit:
             return out
         best = out
+
+    # WhatsApp n'accepte que le H.264. Renvoyer un HEVC ne produirait qu'une
+    # erreur côté Meta : on prévient clairement l'appelant.
+    if not video_ok and "Video: h264" not in _probe(best):
+        raise RuntimeError("format vidéo non compatible (hevc) : conversion impossible")
+
     return best
 
 
 # Ancien nom conservé pour compatibilité.
 compress_if_needed = prepare_for_whatsapp
+
+
+def codec_summary(path: str) -> dict:
+    """Résumé technique d'un fichier (pour le diagnostic /selftest)."""
+    info = _probe(path)
+    if "Video: h264" in info:
+        video = "h264"
+    elif "Video: hevc" in info:
+        video = "hevc"
+    else:
+        video = "autre"
+    if "Audio: aac" in info:
+        audio = "aac"
+    elif "Audio:" not in info:
+        audio = "aucun"
+    else:
+        audio = "autre"
+    return {
+        "video": video,
+        "audio": audio,
+        "mo": round(os.path.getsize(path) / 1048576, 2),
+    }

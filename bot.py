@@ -22,6 +22,7 @@ import config
 import quota
 from downloader import (
     STRATEGIES,
+    codec_summary,
     download_tiktok,
     extract_tiktok_url,
     prepare_for_whatsapp,
@@ -343,6 +344,11 @@ def process(sender: str, url: str) -> None:
                 "Cette publication n'est pas une vidéo (diaporama de photos)\n"
                 "ou elle est réservée aux comptes connectés."
             )
+        elif "non compatible" in message:
+            reason = (
+                "Cette vidéo utilise un format que WhatsApp refuse (HEVC)\n"
+                "et la conversion a échoué. Réessaie avec une autre vidéo."
+            )
         elif "unsupported url" in message:
             reason = "Ce lien n'est pas reconnu comme un lien TikTok valide."
         elif "timed out" in message or "timeout" in message or "transport" in message:
@@ -458,6 +464,47 @@ def meta_info():
         abort(403)
     with _meta_lock:
         return dict(_last_meta)
+
+
+@app.get("/selftest")
+def selftest():
+    """Test complet d'un lien, sans envoyer de message WhatsApp.
+
+    /selftest?token=...&url=https://...
+    Permet de vérifier le téléchargement et la conversion sur le serveur
+    sans consommer de quota.
+    """
+    if request.args.get("token") != config.VERIFY_TOKEN:
+        abort(403)
+    url = extract_tiktok_url(request.args.get("url", ""))
+    if not url:
+        abort(400)
+
+    workdir = tempfile.mkdtemp(prefix="st_")
+    started = time.time()
+    try:
+        path = download_tiktok(url, workdir)
+        downloaded = codec_summary(path)
+        elapsed_dl = time.time() - started
+
+        final = prepare_for_whatsapp(path, config.MAX_MB_SAFE, workdir)
+        return {
+            "url": url,
+            "telecharge": downloaded,
+            "secondes_telechargement": round(elapsed_dl, 1),
+            "final": codec_summary(final),
+            "secondes_total": round(time.time() - started, 1),
+            "limite_mo": config.MAX_MB_SAFE,
+        }
+    except Exception as exc:  # noqa: BLE001
+        log.exception("Échec du selftest")
+        return {
+            "url": url,
+            "erreur": str(exc)[:500],
+            "secondes": round(time.time() - started, 1),
+        }, 500
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 @app.get("/")
