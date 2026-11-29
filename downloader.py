@@ -261,26 +261,48 @@ def _page_json(html: str) -> dict | None:
 def _bitrate_variants(node, out: list[dict]) -> None:
     """Récupère les variantes proposées par TikTok : codec, taille, lien.
 
-    TikTok publie plusieurs fichiers pour la même vidéo (h264, hevc, 540p,
-    720p, 1080p...). Choisir un h264 assez léger évite toute conversion :
-    c'est ce qui fait la différence sur un serveur à mémoire limitée.
+    TikTok publie plusieurs fichiers pour la même vidéo (h264, bytevc1/hevc,
+    bytevc2, 540p, 720p, 1080p...). Le codec est indiqué soit dans CodecType,
+    soit dans PlayAddr.UrlKey (ex. v14044g50000..._h264_540p_412345).
     """
     if isinstance(node, dict):
-        play = node.get("PlayAddr")
+        play = node.get("PlayAddr") or node.get("play_addr")
         if isinstance(play, dict):
-            urls = play.get("UrlList") or []
+            urls = play.get("UrlList") or play.get("url_list") or []
             url = next(
                 (u for u in urls if isinstance(u, str) and u.startswith("http")),
                 None,
             )
-            if url:
-                codec = str(node.get("CodecType") or play.get("CodecType") or "").lower()
-                raw_size = node.get("DataSize") or play.get("DataSize") or 0
-                try:
-                    size = int(raw_size)
-                except (TypeError, ValueError):
-                    size = 0
-                out.append({"codec": codec, "size": size, "url": url})
+            if url and not url.rstrip("/").endswith("/media-video-hvc1"):
+                codec = str(
+                    node.get("CodecType")
+                    or play.get("CodecType")
+                    or node.get("codec_type")
+                    or ""
+                ).lower()
+                url_key = str(play.get("UrlKey") or play.get("url_key") or "").lower()
+                tag = f"{codec} {url_key}"
+                if "bytevc2" not in tag:
+                    is_hevc = any(k in tag for k in ("bytevc1", "h265", "hevc", "hvc1"))
+                    is_h264 = ("h264" in tag) and not is_hevc
+                    raw_size = (
+                        node.get("DataSize")
+                        or play.get("DataSize")
+                        or play.get("data_size")
+                        or 0
+                    )
+                    try:
+                        size = int(raw_size)
+                    except (TypeError, ValueError):
+                        size = 0
+                    out.append(
+                        {
+                            "codec": "h264" if is_h264 else ("hevc" if is_hevc else codec),
+                            "is_h264": is_h264,
+                            "size": size,
+                            "url": url,
+                        }
+                    )
         for value in node.values():
             _bitrate_variants(value, out)
     elif isinstance(node, list):
@@ -395,41 +417,57 @@ def _page_scrape(url: str, workdir: str) -> str:
 
     log.info("page TikTok : %d lien(s) vidéo trouvé(s)", len(links))
 
-    # 1) Le meilleur cas : TikTok propose une version H.264 assez légère.
-    #    Aucun téléchargement inutile, aucune conversion (donc pas de risque
-    #    de saturer la mémoire du serveur).
+    # 1) On classe les variantes connues :
+    #    a) H.264 déjà sous 15 Mo -> aucune conversion nécessaire (idéal)
+    #    b) H.264 plus lourd       -> décodage rapide et léger pour ffmpeg
+    #    c) HEVC                   -> dernier recours
     limit_bytes = 15 * 1024 * 1024
     data = _page_json(html) or {}
     variants: list[dict] = []
     _bitrate_variants(data, variants)
 
     seen: set[str] = set()
-    light_h264 = []
+    unique_variants: list[dict] = []
+    hevc_urls: set[str] = set()
     for variant in variants:
-        url = variant["url"]
-        if url in seen:
+        vurl = variant["url"]
+        if variant["codec"] == "hevc":
+            hevc_urls.add(vurl)
+        if vurl in seen:
             continue
-        seen.add(url)
-        if "h264" in variant["codec"] and 0 < variant["size"] <= limit_bytes:
-            light_h264.append(variant)
-    light_h264.sort(key=lambda v: v["size"])
+        seen.add(vurl)
+        unique_variants.append(variant)
 
-    for index, variant in enumerate(light_h264[:4]):
+    light_h264 = sorted(
+        [v for v in unique_variants if v["is_h264"] and 0 < v["size"] <= limit_bytes],
+        key=lambda v: v["size"],
+    )
+    heavy_h264 = sorted(
+        [
+            v
+            for v in unique_variants
+            if v["is_h264"] and (v["size"] <= 0 or v["size"] > limit_bytes)
+        ],
+        key=lambda v: v["size"] if v["size"] > 0 else 50 * 1024 * 1024,
+    )
+
+    for index, variant in enumerate((light_h264 + heavy_h264)[:4]):
         path = os.path.join(workdir, f"h264_{index}.mp4")
         try:
             _download_with_session(session, variant["url"], response.url, path)
             if os.path.getsize(path) > 20_000:
                 log.info(
-                    "page TikTok : version H.264 %d Ko retenue (aucune conversion)",
-                    variant["size"] // 1024,
+                    "page TikTok : version H.264 %d Ko retenue",
+                    os.path.getsize(path) // 1024,
                 )
                 return path
         except Exception as exc:  # noqa: BLE001
             log.info("version H.264 %d échouée : %s", index, str(exc)[:100])
 
-    # 2) Sinon : la plus petite version disponible (conversion ensuite si besoin).
+    # 2) Filet de sécurité : on écarte d'abord les liens identifiés comme HEVC.
+    non_hevc_links = [l for l in links if l not in hevc_urls] or links
     candidates: list[tuple[int, int, str]] = []
-    for index, link in enumerate(links[:8]):
+    for index, link in enumerate(non_hevc_links[:8]):
         size = _link_size(session, link, response.url)
         if size is None:
             size = 50 * 1024 * 1024  # taille inconnue : on la met en dernier
@@ -438,7 +476,7 @@ def _page_scrape(url: str, workdir: str) -> str:
         candidates.append((size, index, link))
 
     if not candidates:
-        candidates = [(0, i, link) for i, link in enumerate(links[:6])]
+        candidates = [(0, i, link) for i, link in enumerate(non_hevc_links[:6])]
     candidates.sort()
 
     errors = []
@@ -494,25 +532,9 @@ def _probe(path: str) -> str:
     return result.stderr.decode("utf-8", "ignore")
 
 
-def _limit_memory() -> None:
-    """Plafonne la mémoire du processus ffmpeg (Linux uniquement).
-
-    Sur l'offre gratuite de Render (512 Mo), un ffmpeg trop gourmand fait
-    tuer tout le conteneur : le bot redémarre et le client n'a jamais sa
-    vidéo. Avec cette limite, ffmpeg échoue proprement et le bot continue.
-    """
-    if os.name != "posix":
-        return
-    try:
-        import resource
-
-        limit = int(os.getenv("FFMPEG_MEM_MB", "400")) * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def _transcode(src: str, dst: str, height: int | None, crf: int) -> None:
+def _transcode(
+    src: str, dst: str, height: int | None, crf: int, copy_audio: bool = False
+) -> None:
     cmd = [_ffmpeg_exe(), "-y", "-threads", "1", "-i", src]
     if height:
         cmd += ["-vf", f"scale=-2:{height}"]
@@ -521,7 +543,8 @@ def _transcode(src: str, dst: str, height: int | None, crf: int) -> None:
         "libx264",
         "-preset",
         "ultrafast",
-        # Un seul thread : moins de mémoire, indispensable sur un serveur gratuit.
+        # Un seul thread + ultrafast : ~50 à 70 Mo de RAM réelle (RSS),
+        # indispensable sur l'offre gratuite de Render (512 Mo).
         "-threads",
         "1",
         "-filter_threads",
@@ -532,10 +555,12 @@ def _transcode(src: str, dst: str, height: int | None, crf: int) -> None:
         "main",
         "-pix_fmt",
         "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
+    ]
+    if copy_audio:
+        cmd += ["-c:a", "copy"]
+    else:
+        cmd += ["-c:a", "aac", "-b:a", "128k"]
+    cmd += [
         "-movflags",
         "+faststart",
         dst,
@@ -545,7 +570,6 @@ def _transcode(src: str, dst: str, height: int | None, crf: int) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         timeout=240,
-        preexec_fn=_limit_memory if os.name == "posix" else None,
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -559,7 +583,8 @@ def prepare_for_whatsapp(path: str, max_mb: int, workdir: str) -> str:
     info = _probe(path)
 
     video_ok = "Video: h264" in info
-    audio_ok = ("Audio: aac" in info) or ("Audio:" not in info)
+    has_aac = "Audio: aac" in info
+    audio_ok = has_aac or ("Audio:" not in info)
     size_ok = os.path.getsize(path) <= limit
 
     if video_ok and audio_ok and size_ok:
@@ -573,18 +598,18 @@ def prepare_for_whatsapp(path: str, max_mb: int, workdir: str) -> str:
         log.info("Fichier trop lourd pour conversion : %d Mo", os.path.getsize(path) // 1048576)
         return path
 
-    # On convertit. HEVC (iPhone / TikTok récent) est très gourmand à décoder :
-    # on vise petit d'emblée. H.264 trop lourd : on peut garder plus de détails.
+    # On convertit en commençant à 540p (ou 480p pour du HEVC) : rapide (~5s)
+    # et très économe en mémoire sur un serveur gratuit.
     if video_ok:
-        presets: list[tuple[int | None, int]] = [(720, 30), (540, 32), (480, 34), (360, 36)]
+        presets: list[tuple[int | None, int]] = [(540, 30), (480, 32), (360, 35)]
     else:
-        presets = [(480, 30), (360, 32)]
+        presets = [(480, 30), (360, 33)]
 
     best = path
     for index, (height, crf) in enumerate(presets):
         out = os.path.join(workdir, f"conv_{index}.mp4")
         try:
-            _transcode(path, out, height, crf)
+            _transcode(path, out, height, crf, copy_audio=has_aac)
         except Exception as exc:  # noqa: BLE001
             log.warning(
                 "Conversion %sp échouée : %s", height, str(exc)[-200:].replace("\n", " ")
