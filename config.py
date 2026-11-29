@@ -26,10 +26,12 @@ MAX_MB_SAFE = max(1, MAX_MB - 1)
 WORK_DIR = os.getenv("WORK_DIR", "work")
 
 # --- Limites pour rester dans les 1 000 messages gratuits par mois ---
-# Nombre maximum de messages envoyes par jour.
-DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "30"))
-# Plafond mensuel : on garde une marge sous les 1 000 gratuits.
-MONTHLY_LIMIT = int(os.getenv("MONTHLY_LIMIT", "980"))
+# Nombre maximum de messages envoyes par jour. 0 = aucune limite.
+DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "0"))
+# Plafond mensuel : 1 000 = tout le quota gratuit de Meta.
+MONTHLY_LIMIT = int(os.getenv("MONTHLY_LIMIT", "1000"))
+# Anti-spam : messages acceptes par personne et par heure (invisible en usage normal).
+RATE_PER_HOUR = int(os.getenv("RATE_PER_HOUR", "20"))
 # Fichier ou le compteur est sauvegarde.
 QUOTA_FILE = os.getenv("QUOTA_FILE", os.path.join(WORK_DIR, "quota.json"))
 
@@ -38,6 +40,12 @@ SINGLE_MESSAGE = os.getenv("SINGLE_MESSAGE", "1").strip() not in ("0", "false", 
 
 # Duree de mise en cache d'une video deja envoyee (evite de la retraiter).
 MEDIA_CACHE_MINUTES = int(os.getenv("MEDIA_CACHE_MINUTES", "720"))
+
+# --- Telegram (alternative gratuite, sans carte bancaire) ---
+# Jeton fourni par @BotFather. Laisse vide pour desactiver ce mode.
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+# Telegram accepte les fichiers jusqu'a 50 Mo.
+TELEGRAM_MAX_MB = int(os.getenv("TELEGRAM_MAX_MB", "48"))
 
 
 def check_config() -> list[str]:

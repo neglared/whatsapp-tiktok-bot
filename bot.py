@@ -70,6 +70,65 @@ DAILY_TEXT = (
     "Reviens demain : ça se remet à zéro à minuit (heure d'Haïti)."
 )
 
+MONTHLY_TEXT = (
+    "🌙 Les 1 000 messages gratuits du mois sont épuisés.\n"
+    "Ça se remet à zéro le 1er du mois prochain (heure d'Haïti)."
+)
+
+# Anti-spam : horodatage des dernières demandes, par personne.
+_rate: "OrderedDict[str, list[float]]" = OrderedDict()
+_rate_lock = threading.Lock()
+_rate_warned: "OrderedDict[str, float]" = OrderedDict()
+
+
+def allow_rate(sender: str) -> bool:
+    """Vrai si la personne n'a pas dépassé son quota anti-spam horaire."""
+    limit = config.RATE_PER_HOUR
+    if not limit:
+        return True
+    now = time.time()
+    with _rate_lock:
+        stamps = [t for t in _rate.get(sender, []) if now - t < 3600]
+        if len(stamps) >= limit:
+            _rate[sender] = stamps
+            return False
+        stamps.append(now)
+        _rate[sender] = stamps
+        _rate.move_to_end(sender)
+        while len(_rate) > 2000:
+            _rate.popitem(last=False)
+        return True
+
+
+def rate_warn_once(sender: str) -> bool:
+    """Vrai une seule fois par heure : évite d'envoyer 10 fois le même avertissement."""
+    now = time.time()
+    with _rate_lock:
+        last = _rate_warned.get(sender, 0)
+        if now - last < 3600:
+            return False
+        _rate_warned[sender] = now
+        while len(_rate_warned) > 2000:
+            _rate_warned.popitem(last=False)
+        return True
+
+
+# Avertissement « quota du mois épuisé » : une fois par personne et par mois.
+_notified: "OrderedDict[str, str]" = OrderedDict()
+_notified_lock = threading.Lock()
+
+
+def quota_notice_once(sender: str) -> bool:
+    month = quota._month()
+    key = f"{sender}|{month}"
+    with _notified_lock:
+        if key in _notified:
+            return False
+        _notified[key] = month
+        while len(_notified) > 5000:
+            _notified.popitem(last=False)
+        return True
+
 
 def cached_media(url: str) -> str | None:
     with _media_lock:
@@ -311,9 +370,17 @@ def handle_message(message: dict) -> None:
         send_text(sender, HELP_TEXT)
         return
 
+    if not allow_rate(sender):
+        log.info("Anti-spam : %s dépasse %s demandes/heure", sender, config.RATE_PER_HOUR)
+        if rate_warn_once(sender):
+            send_text(sender, "⏳ Doucement 🙂 Réessaie dans quelques minutes.")
+        return
+
     state = QUOTA.check()
     if state == quota.Quota.MONTHLY:
-        log.warning("Plafond mensuel atteint (%s) : demande ignorée", QUOTA.summary())
+        log.warning("Quota mensuel atteint (%s) : demande ignorée", QUOTA.summary())
+        if quota_notice_once(sender):
+            send_text(sender, MONTHLY_TEXT)
         return
     if state == quota.Quota.DAILY:
         log.info("Plafond du jour atteint (%s) : on prévient l'utilisateur", QUOTA.summary())
@@ -348,6 +415,12 @@ def signature_ok() -> bool:
 @app.get("/")
 def health() -> str:
     return f"bot ok | {QUOTA.summary()}"
+
+
+@app.get("/health")
+def health_check() -> str:
+    """Point de contrôle pour les moniteurs externes (Render, uptime)."""
+    return f"ok | {QUOTA.summary()}"
 
 
 @app.get("/probe")

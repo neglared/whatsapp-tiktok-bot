@@ -100,7 +100,8 @@ class Quota:
             self._rollover()
             if int(self._state.get("month_count", 0)) >= self.monthly_limit:
                 return self.MONTHLY
-            if int(self._state.get("day_count", 0)) >= self.daily_limit:
+            # daily_limit = 0 : aucune limite quotidienne.
+            if self.daily_limit and int(self._state.get("day_count", 0)) >= self.daily_limit:
                 return self.DAILY
             return self.OK
 
@@ -116,7 +117,9 @@ class Quota:
     def summary(self) -> str:
         with _lock:
             self._rollover()
-            return (
-                f"{self._state['day_count']}/{self.daily_limit} aujourd'hui, "
-                f"{self._state['month_count']}/{self.monthly_limit} ce mois-ci"
+            jour = (
+                "illimité aujourd'hui"
+                if not self.daily_limit
+                else f"{self._state['day_count']}/{self.daily_limit} aujourd'hui"
             )
+            return f"{jour}, {self._state['month_count']}/{self.monthly_limit} ce mois-ci"
