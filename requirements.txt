@@ -5,4 +5,5 @@ python-dotenv>=1.0
 yt-dlp>=2026.11.23
 imageio-ffmpeg>=0.5
 curl-cffi>=0.7
+Pillow>=10.0
 

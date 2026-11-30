@@ -20,14 +20,15 @@ from flask import Flask, abort, request
 
 import config
 import quota
+from clients import Clients, normalize_phone
 from downloader import (
     STRATEGIES,
     codec_summary,
-    download_tiktok,
-    download_x,
+    download_video,
     extract_video_url,
     prepare_for_whatsapp,
 )
+from idphoto import make_id_photo
 
 logging.basicConfig(
     level=logging.INFO,
@@ -58,19 +59,34 @@ DEDUP_SECONDS = 300
 
 # Compteur de messages pour rester dans le gratuit.
 QUOTA = quota.Quota(config.QUOTA_FILE, config.DAILY_LIMIT, config.MONTHLY_LIMIT)
+CLIENTS = Clients(config.CLIENTS_FILE)
 
 # Nombre de téléchargements simultanés maximum.
 _slots = threading.Semaphore(3)
 
-HELP_TEXT = (
-    "👋 Envoie-moi un lien TikTok ou X (Twitter) et je te renvoie la vidéo ici.\n\n"
-    "Exemples :\n"
-    "https://www.tiktok.com/@compte/video/1234567890\n"
-    "https://x.com/compte/status/1234567890"
+MENU_TEXT = (
+    "📋 Meni\n\n"
+    "Voye yon lien, mwen voye videyo a :\n"
+    "• TikTok\n"
+    "• Instagram Reels\n"
+    "• Facebook\n"
+    "• X (Twitter)\n\n"
+    "📸 Voye yon foto (figi nan mitan, fon klè) : mwen fè yon foto idantite.\n\n"
+    "Ekri :\n"
+    "• infos — resevwa anons yo\n"
+    "• stop infos — sispann\n"
+    "• parrain — pote yon zanmi"
 )
 
-if config.CHANNEL_URL:
-    HELP_TEXT += f"\n\n📢 Annonces et mises à jour :\n{config.CHANNEL_URL}"
+OWNER_MENU = (
+    "\n\n🔧 Ou menm sèlman :\n"
+    "• absence je suis en route\n"
+    "• absence off\n"
+    "• annonce ton texte\n"
+    "• parrains"
+)
+
+HELP_TEXT = MENU_TEXT
 
 DAILY_TEXT = (
     "🌙 Le bot a atteint sa limite gratuite du jour.\n"
@@ -251,6 +267,39 @@ def send_video(to: str, media_id: str) -> bool:
     return True
 
 
+def send_image(to: str, media_id: str, caption: str = "") -> bool:
+    image = {"id": media_id}
+    if caption:
+        image["caption"] = caption[:1024]
+    response = requests.post(
+        f"{GRAPH}/{config.PHONE_NUMBER_ID}/messages",
+        headers=_headers(),
+        json={
+            "messaging_product": "whatsapp",
+            "to": to,
+            "type": "image",
+            "image": image,
+        },
+        timeout=60,
+    )
+    if response.status_code >= 400:
+        log.warning("Envoi image refusé : %s", response.text[:300])
+        return False
+    QUOTA.spend()
+    return True
+
+
+def download_wa_media(media_id: str) -> bytes:
+    meta = requests.get(f"{GRAPH}/{media_id}", headers=_headers(), timeout=30)
+    meta.raise_for_status()
+    url = meta.json().get("url")
+    if not url:
+        raise RuntimeError("média WhatsApp sans lien")
+    data = requests.get(url, headers=_headers(), timeout=60)
+    data.raise_for_status()
+    return data.content
+
+
 def send_document(to: str, media_id: str, filename: str) -> bool:
     response = requests.post(
         f"{GRAPH}/{config.PHONE_NUMBER_ID}/messages",
@@ -305,7 +354,7 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
     workdir = tempfile.mkdtemp(prefix="tt_", dir=os.path.abspath(config.WORK_DIR) if os.path.isdir(config.WORK_DIR) else None)
     try:
         log.info("Téléchargement (%s) : %s", source, url)
-        path = (download_x if source == "x" else download_tiktok)(url, workdir)
+        path = download_video(source, url, workdir)
         log.info("Téléchargé : %s (%d Ko)", path, os.path.getsize(path) // 1024)
 
         path = prepare_for_whatsapp(path, config.MAX_MB_SAFE, workdir)
@@ -358,9 +407,11 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
             reason = "Ce post X est privé ou a été supprimé."
         elif "unsupported url" in message:
             reason = "Ce lien n'est pas reconnu comme un lien valide."
+        elif "pas de vidéo téléchargeable" in message or "no video formats" in message:
+            reason = "Cette publication n'a pas de vidéo téléchargeable."
         elif "timed out" in message or "timeout" in message or "transport" in message:
             reason = (
-                "TikTok n'a pas répondu à temps.\n"
+                "Le site n'a pas répondu à temps.\n"
                 "Renvoie le même lien : ça marche presque toujours au 2e essai."
             )
         elif "404" in message or "not found" in message:
@@ -372,6 +423,180 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
         done.set()
         _slots.release()
         shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _is_owner(sender: str) -> bool:
+    return sender == config.OWNER_NUMBER
+
+
+def _menu_for(sender: str) -> str:
+    text = MENU_TEXT
+    if config.CHANNEL_URL:
+        text += f"\n\n📢 Kanal :\n{config.CHANNEL_URL}"
+    if _is_owner(sender):
+        text += OWNER_MENU
+    return text
+
+
+def _maybe_channel(sender: str) -> None:
+    """Une seule fois par client, et seulement si le lien du canal est configuré."""
+    if not config.CHANNEL_URL or _is_owner(sender):
+        return
+    if not CLIENTS.channel_pending(sender):
+        return
+    if QUOTA.check() != quota.Quota.OK:
+        return
+    if send_text(
+        sender,
+        "📢 Anons ak nouvèl yo, yon sèl fwa :\n" + config.CHANNEL_URL,
+    ):
+        CLIENTS.mark_channel(sender)
+
+
+def _quota_blocked(sender: str) -> bool:
+    state = QUOTA.check()
+    if state == quota.Quota.MONTHLY:
+        if quota_notice_once(sender):
+            send_text(sender, MONTHLY_TEXT)
+        return True
+    if state == quota.Quota.DAILY:
+        send_text(sender, DAILY_TEXT)
+        return True
+    return False
+
+
+def _handle_owner_command(sender: str, text: str) -> bool:
+    low = " ".join(text.lower().split())
+    if low in ("parrains", "parrainages"):
+        rows = CLIENTS.ranking()
+        if not rows:
+            send_text(sender, "Personne n'a encore amené quelqu'un.")
+        else:
+            lines = [f"{index}. {number} — {count}" for index, (number, count) in enumerate(rows, 1)]
+            send_text(sender, "🤝 Parrainages :\n" + "\n".join(lines))
+        return True
+    if low in ("absence off", "absence stop", "absence 0", "absence non"):
+        CLIENTS.set_absence("")
+        send_text(sender, "Absence arrêtée. Les clients reçoivent à nouveau le menu.")
+        return True
+    if low.startswith("absence "):
+        body = text.strip().split(None, 1)[1].strip()
+        if not body:
+            return False
+        CLIENTS.set_absence(body)
+        send_text(
+            sender,
+            "Absence activée. Ceux qui écrivent sans lien recevront :\n"
+            f"« {body} »\n\n"
+            "Les liens et les photos marchent toujours.\n"
+            "Écris « absence off » pour arrêter.\n"
+            "Je ne l'envoie pas à tout le monde d'un coup : ça grillerait les 1 000 messages.",
+        )
+        return True
+    if low.startswith("annonce ") or low.startswith("anons "):
+        body = text.strip().split(None, 1)[1].strip()
+        if not body:
+            return False
+        recent = [n for n in CLIENTS.subscribers(recent_only=True) if n != sender]
+        all_count = len([n for n in CLIENTS.subscribers() if n != sender])
+        if not all_count:
+            send_text(sender, "Personne n'a écrit « infos ». Rien n'est envoyé.")
+            return True
+        remaining = max(0, config.MONTHLY_LIMIT - QUOTA.month_count - 5)
+        targets = recent[:remaining]
+        skipped = all_count - len(recent)
+        if not targets:
+            send_text(
+                sender,
+                f"{all_count} inscrit(s), mais personne n'a écrit dans les dernières 24 h.\n"
+                "WhatsApp refuse un message à quelqu'un qui n'a pas parlé depuis 24 h, "
+                "sauf message payant. Rien n'est envoyé.",
+            )
+            return True
+        send_text(
+            sender,
+            f"Annonce en cours vers {len(targets)} personne(s)."
+            + (f"\n{skipped} autre(s) ignorée(s) : pas de message depuis 24 h." if skipped else ""),
+        )
+        threading.Thread(target=_broadcast, args=(sender, body, targets), daemon=True).start()
+        return True
+    return False
+
+
+def _broadcast(owner: str, body: str, targets: list[str]) -> None:
+    sent = 0
+    for number in targets:
+        if QUOTA.check() != quota.Quota.OK:
+            break
+        if send_text(number, "📢 " + body):
+            sent += 1
+        time.sleep(1)
+    send_text(owner, f"Annonce terminée : {sent}/{len(targets)} envoyée(s).")
+
+
+def _handle_client_command(sender: str, text: str) -> bool:
+    low = " ".join(text.lower().split())
+    if low in ("menu", "meni", "aide", "help", "aide moi"):
+        send_text(sender, _menu_for(sender))
+        return True
+    if low in ("infos", "info"):
+        if CLIENTS.opt_in(sender):
+            send_text(sender, "✅ Ou enskri. W ap resevwa anons yo.\nEkri « stop infos » pou sispann.")
+        else:
+            send_text(sender, "Ou deja enskri pou anons yo.\nEkri « stop infos » pou sispann.")
+        return True
+    if low in ("stop infos", "stop info", "sispann infos"):
+        CLIENTS.opt_out(sender)
+        send_text(sender, "✅ Ou sispann resevwa anons yo.")
+        return True
+    if low in ("parrain", "parren"):
+        count = CLIENTS.referral_count(sender)
+        send_text(
+            sender,
+            "🤝 Di yon zanmi ekri mesaj sa a :\n"
+            f"parrain {sender}\n\n"
+            f"Ou deja pote {count} zanmi.",
+        )
+        return True
+    if low.startswith("parrain ") or low.startswith("parren "):
+        raw = text.strip().split(None, 1)[1]
+        result = CLIENTS.set_referrer(sender, raw)
+        if result == "ok":
+            who = normalize_phone(raw)
+            send_text(sender, f"Mèsi. Ou anrejistre anba {who}.")
+        elif result == "self":
+            send_text(sender, "Ou pa ka mete pwòp nimewo w.")
+        elif result == "already":
+            send_text(sender, "Ou deja gen yon parrain.")
+        else:
+            send_text(sender, "Nimewo a pa bon.\nEgzanp : parrain 50949097506")
+        return True
+    return False
+
+
+def _process_photo(sender: str, media_id: str) -> None:
+    try:
+        raw = download_wa_media(media_id)
+        jpeg = make_id_photo(raw)
+        workdir = tempfile.mkdtemp(prefix="id_")
+        path = os.path.join(workdir, "identite.jpg")
+        try:
+            with open(path, "wb") as handle:
+                handle.write(jpeg)
+            media = upload_media(path, "image/jpeg")
+            send_image(
+                sender,
+                media,
+                "Foto idantite 35×45 mm. Si figi a pa nan mitan, repran foto a fas, fon klè.",
+            )
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+    except Exception:
+        log.exception("Photo d'identité impossible")
+        send_text(
+            sender,
+            "❌ Mwen pa ka li foto sa a. Voye l kòm imaj, figi nan mitan, fon klè.",
+        )
 
 
 def handle_message(message: dict) -> None:
@@ -399,10 +624,32 @@ def handle_message(message: dict) -> None:
 
     remember_message(sender, msg_type or "?", text)
     log.info("Message de %s (%s) : %r", sender, msg_type, text[:120])
+    CLIENTS.touch(sender)
+
+    if msg_type == "image":
+        media_id = (message.get("image") or {}).get("id")
+        if not media_id:
+            return
+        if _quota_blocked(sender):
+            return
+        threading.Thread(target=_process_photo, args=(sender, media_id), daemon=True).start()
+        _maybe_channel(sender)
+        return
+
+    if text and _is_owner(sender) and _handle_owner_command(sender, text):
+        return
+    if text and _handle_client_command(sender, text):
+        _maybe_channel(sender)
+        return
 
     found = extract_video_url(text)
     if not found:
-        send_text(sender, HELP_TEXT)
+        if not _is_owner(sender) and CLIENTS.should_send_absence(sender):
+            if send_text(sender, CLIENTS.absence()):
+                CLIENTS.mark_absence(sender)
+        else:
+            send_text(sender, _menu_for(sender))
+        _maybe_channel(sender)
         return
     source, url = found
 
@@ -431,6 +678,7 @@ def handle_message(message: dict) -> None:
     if not config.SINGLE_MESSAGE:
         send_text(sender, "⏳ Je prépare ta vidéo, patiente quelques secondes…")
     threading.Thread(target=process, args=(sender, url, source), daemon=True).start()
+    _maybe_channel(sender)
 
 
 # --------------------------------------------------------------------------
@@ -509,7 +757,7 @@ def selftest():
     workdir = tempfile.mkdtemp(prefix="st_")
     started = time.time()
     try:
-        path = (download_x if source == "x" else download_tiktok)(url, workdir)
+        path = download_video(source, url, workdir)
         downloaded = codec_summary(path)
         elapsed_dl = time.time() - started
 

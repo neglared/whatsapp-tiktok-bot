@@ -50,8 +50,14 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 # Telegram accepte les fichiers jusqu'a 50 Mo.
 TELEGRAM_MAX_MB = int(os.getenv("TELEGRAM_MAX_MB", "48"))
 
-# Lien de la chaine WhatsApp (annonces). Ajoute au message d'aide s'il est rempli.
+# Lien de la chaine WhatsApp (annonces). Envoyé une seule fois à chaque nouveau client.
 CHANNEL_URL = os.getenv("CHANNEL_URL", "").strip()
+
+# Numéro du propriétaire : seul lui peut lancer une annonce ou un message d'absence.
+OWNER_NUMBER = os.getenv("OWNER_NUMBER", "50949097506").strip().lstrip("+")
+
+# Fichier des clients (parrainage, inscrits aux annonces, absence).
+CLIENTS_FILE = os.getenv("CLIENTS_FILE", os.path.join(WORK_DIR, "clients.json"))
 
 
 def check_config() -> list[str]:

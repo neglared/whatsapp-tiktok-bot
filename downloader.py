@@ -47,6 +47,16 @@ _X_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Instagram (reels, posts, tv) et Facebook (watch, reel, fb.watch).
+_IG_RE = re.compile(
+    r"https?://(?:[a-z0-9-]+\.)?instagram\.com/\S+",
+    re.IGNORECASE,
+)
+_FB_RE = re.compile(
+    r"https?://(?:[a-z0-9-]+\.)?(?:facebook\.com|fb\.watch|fb\.com)/\S+",
+    re.IGNORECASE,
+)
+
 _TRAILING = ".,;:!?)]}'\"»"
 
 
@@ -73,14 +83,19 @@ def extract_x_url(text: str) -> str | None:
 def extract_video_url(text: str) -> tuple[str, str] | None:
     """Retourne (source, url) pour le premier lien vidéo reconnu.
 
-    source vaut "tiktok" ou "x". TikTok est prioritaire s'il y a les deux.
+    source vaut "tiktok", "instagram", "facebook" ou "x".
     """
-    url = extract_tiktok_url(text)
-    if url:
-        return "tiktok", url
-    url = extract_x_url(text)
-    if url:
-        return "x", url
+    if not text:
+        return None
+    for source, pattern in (
+        ("tiktok", _TIKTOK_RE),
+        ("instagram", _IG_RE),
+        ("facebook", _FB_RE),
+        ("x", _X_RE),
+    ):
+        url = _clean(pattern.search(text))
+        if url:
+            return source, url
     return None
 
 
@@ -598,6 +613,47 @@ def _fxtwitter_download(url: str, workdir: str) -> str:
         raise RuntimeError("X : vidéo téléchargée trop petite, probablement un échec.")
     log.info("Téléchargement X réussi via fxtwitter")
     return path
+
+
+def _picked_video(workdir: str, before: set[str]) -> str | None:
+    created = [name for name in os.listdir(workdir) if name not in before]
+    videos = [
+        name
+        for name in created
+        if name.lower().endswith((".mp4", ".mkv", ".webm", ".mov"))
+    ]
+    if not videos:
+        return None
+    path = os.path.join(workdir, videos[0])
+    if os.path.getsize(path) < 20_000:
+        return None
+    return path
+
+
+def download_ytdlp(url: str, workdir: str) -> str:
+    """Télécharge une vidéo Instagram ou Facebook via yt-dlp."""
+    os.makedirs(workdir, exist_ok=True)
+    clean = url.split("?")[0].split("#")[0] if "instagram.com" in url.lower() else url
+    before = set(os.listdir(workdir))
+    try:
+        with yt_dlp.YoutubeDL(_ydl_options(workdir)) as ydl:
+            ydl.download([clean])
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"lien : {exc}") from exc
+    path = _picked_video(workdir, before)
+    if not path:
+        raise RuntimeError("Cette publication n'a pas de vidéo téléchargeable.")
+    log.info("Téléchargement yt-dlp réussi")
+    return path
+
+
+def download_video(source: str, url: str, workdir: str) -> str:
+    """Choisit la bonne méthode selon la source du lien."""
+    if source == "tiktok":
+        return download_tiktok(url, workdir)
+    if source == "x":
+        return download_x(url, workdir)
+    return download_ytdlp(url, workdir)
 
 
 def download_x(url: str, workdir: str) -> str:
