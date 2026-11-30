@@ -390,6 +390,9 @@ def handle_message(message: dict) -> None:
     else:
         text = ""
 
+    remember_message(sender, msg_type or "?", text)
+    log.info("Message de %s (%s) : %r", sender, msg_type, text[:120])
+
     url = extract_tiktok_url(text)
     if not url:
         send_text(sender, HELP_TEXT)
@@ -439,7 +442,21 @@ def signature_ok() -> bool:
 
 # Dernières informations envoyées par Meta dans un webhook (numéro, compte).
 _last_meta: dict = {}
+_last_message: dict = {}
 _meta_lock = threading.Lock()
+
+
+def remember_message(sender: str, kind: str, text: str) -> None:
+    """Garde trace du dernier message reçu (diagnostic /meta)."""
+    with _meta_lock:
+        _last_message.update(
+            {
+                "de": sender,
+                "type": kind,
+                "texte": text[:200],
+                "recu_a": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        )
 
 
 def remember_meta(value: dict) -> None:
@@ -459,11 +476,11 @@ def remember_meta(value: dict) -> None:
 
 @app.get("/meta")
 def meta_info():
-    """Dernier phone_number_id vu (protégé par le mot de vérification)."""
+    """Dernier phone_number_id et dernier message vus (diagnostic)."""
     if request.args.get("token") != config.VERIFY_TOKEN:
         abort(403)
     with _meta_lock:
-        return dict(_last_meta)
+        return {**_last_meta, "dernier_message": dict(_last_message)}
 
 
 @app.get("/selftest")
