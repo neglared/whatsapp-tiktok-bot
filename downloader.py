@@ -534,26 +534,91 @@ _STRATEGIES = (
 STRATEGIES = _STRATEGIES
 
 
+_STATUS_RE = re.compile(r"/status/(\d+)")
+
+
+def _normalize_x_url(url: str) -> str:
+    """Enlève les paramètres et le suffixe /video/N que l'app X ajoute."""
+    url = url.split("?")[0].split("#")[0].rstrip("/")
+    return re.sub(r"/video/\d+$", "", url)
+
+
+def _fxtwitter_download(url: str, workdir: str) -> str:
+    """Deuxième chance pour les posts que X cache aux visiteurs anonymes.
+
+    Les posts marqués « sensibles » sont invisibles pour yt-dlp. L'API
+    publique fxtwitter les voit et renvoie un lien mp4 direct.
+    """
+    match = _STATUS_RE.search(url)
+    if not match:
+        raise RuntimeError("lien X sans identifiant de post")
+    status_id = match.group(1)
+    response = requests.get(
+        f"https://api.fxtwitter.com/status/{status_id}",
+        headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"},
+        timeout=30,
+    )
+    response.raise_for_status()
+    data = response.json()
+    if data.get("code") != 200:
+        raise RuntimeError(data.get("message") or "post X inaccessible")
+
+    videos = ((data.get("tweet") or {}).get("media") or {}).get("videos") or []
+    if not videos:
+        raise RuntimeError("Ce post X ne contient pas de vidéo.")
+
+    index_match = re.search(r"/video/(\d+)", url)
+    chosen = videos[0]
+    if index_match and len(videos) > 1:
+        wanted = int(index_match.group(1))
+        if 1 <= wanted <= len(videos):
+            chosen = videos[wanted - 1]
+
+    candidates = [
+        (fmt.get("bitrate") or 0, fmt.get("url"))
+        for fmt in chosen.get("formats") or []
+        if fmt.get("url") and ".mp4" in fmt["url"]
+    ]
+    if not candidates and chosen.get("url") and ".mp4" in chosen["url"]:
+        candidates = [(0, chosen["url"])]
+    if not candidates:
+        raise RuntimeError("X : aucune version mp4 disponible")
+
+    # La plus nette. prepare_for_whatsapp compressera si c'est trop lourd.
+    link = max(candidates)[1]
+    path = os.path.join(workdir, f"x_{status_id}.mp4")
+    headers = {"User-Agent": _BROWSER_UA, "Referer": "https://x.com/"}
+    with requests.get(link, headers=headers, stream=True, timeout=90) as resp:
+        resp.raise_for_status()
+        with open(path, "wb") as handle:
+            for chunk in resp.iter_content(1 << 16):
+                if chunk:
+                    handle.write(chunk)
+    if os.path.getsize(path) < 20_000:
+        raise RuntimeError("X : vidéo téléchargée trop petite, probablement un échec.")
+    log.info("Téléchargement X réussi via fxtwitter")
+    return path
+
+
 def download_x(url: str, workdir: str) -> str:
-    """Télécharge la vidéo d'un post X/Twitter via yt-dlp."""
+    """Télécharge la vidéo d'un post X/Twitter."""
     os.makedirs(workdir, exist_ok=True)
+    clean = _normalize_x_url(url)
     before = set(os.listdir(workdir))
     try:
         with yt_dlp.YoutubeDL(_ydl_options(workdir)) as ydl:
-            ydl.download([url])
+            ydl.download([clean])
     except Exception as exc:  # noqa: BLE001
-        text = str(exc).lower()
-        if "no video could be found" in text:
-            raise RuntimeError("Ce post X ne contient pas de vidéo.") from exc
-        raise RuntimeError(f"X : {exc}") from exc
+        log.warning("X via yt-dlp en échec : %s", str(exc)[:200])
+        return _fxtwitter_download(url, workdir)
 
     created = [f for f in os.listdir(workdir) if f not in before]
     videos = [f for f in created if f.lower().endswith((".mp4", ".mkv", ".webm", ".mov"))]
     if not videos:
-        raise RuntimeError("X : fichier vidéo introuvable après téléchargement.")
+        return _fxtwitter_download(url, workdir)
     path = os.path.join(workdir, videos[0])
     if os.path.getsize(path) < 20_000:
-        raise RuntimeError("X : vidéo téléchargée trop petite, probablement un échec.")
+        return _fxtwitter_download(url, workdir)
     log.info("Téléchargement X réussi")
     return path
 

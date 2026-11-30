@@ -354,6 +354,8 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
             )
         elif "ne contient pas de vidéo" in message:
             reason = "Ce post X (Twitter) ne contient pas de vidéo."
+        elif "post x inaccessible" in message or "not authorized" in message:
+            reason = "Ce post X est privé ou a été supprimé."
         elif "unsupported url" in message:
             reason = "Ce lien n'est pas reconnu comme un lien valide."
         elif "timed out" in message or "timeout" in message or "transport" in message:
