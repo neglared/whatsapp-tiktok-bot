@@ -24,7 +24,8 @@ from downloader import (
     STRATEGIES,
     codec_summary,
     download_tiktok,
-    extract_tiktok_url,
+    download_x,
+    extract_video_url,
     prepare_for_whatsapp,
 )
 
@@ -62,8 +63,10 @@ QUOTA = quota.Quota(config.QUOTA_FILE, config.DAILY_LIMIT, config.MONTHLY_LIMIT)
 _slots = threading.Semaphore(3)
 
 HELP_TEXT = (
-    "👋 Envoie-moi un lien TikTok et je te renvoie la vidéo ici.\n\n"
-    "Exemple :\nhttps://www.tiktok.com/@compte/video/1234567890"
+    "👋 Envoie-moi un lien TikTok ou X (Twitter) et je te renvoie la vidéo ici.\n\n"
+    "Exemples :\n"
+    "https://www.tiktok.com/@compte/video/1234567890\n"
+    "https://x.com/compte/status/1234567890"
 )
 
 if config.CHANNEL_URL:
@@ -278,7 +281,7 @@ def _slow_ack(done: threading.Event, sender: str) -> None:
     send_text(sender, "⏳ Ta vidéo arrive, encore quelques secondes…")
 
 
-def process(sender: str, url: str) -> None:
+def process(sender: str, url: str, source: str = "tiktok") -> None:
     if not _slots.acquire(timeout=120):
         send_text(sender, "⏳ Trop de demandes en même temps. Réessaie dans un instant.")
         return
@@ -301,8 +304,8 @@ def process(sender: str, url: str) -> None:
 
     workdir = tempfile.mkdtemp(prefix="tt_", dir=os.path.abspath(config.WORK_DIR) if os.path.isdir(config.WORK_DIR) else None)
     try:
-        log.info("Téléchargement : %s", url)
-        path = download_tiktok(url, workdir)
+        log.info("Téléchargement (%s) : %s", source, url)
+        path = (download_x if source == "x" else download_tiktok)(url, workdir)
         log.info("Téléchargé : %s (%d Ko)", path, os.path.getsize(path) // 1024)
 
         path = prepare_for_whatsapp(path, config.MAX_MB_SAFE, workdir)
@@ -349,8 +352,10 @@ def process(sender: str, url: str) -> None:
                 "Cette vidéo utilise un format que WhatsApp refuse (HEVC)\n"
                 "et la conversion a échoué. Réessaie avec une autre vidéo."
             )
+        elif "ne contient pas de vidéo" in message:
+            reason = "Ce post X (Twitter) ne contient pas de vidéo."
         elif "unsupported url" in message:
-            reason = "Ce lien n'est pas reconnu comme un lien TikTok valide."
+            reason = "Ce lien n'est pas reconnu comme un lien valide."
         elif "timed out" in message or "timeout" in message or "transport" in message:
             reason = (
                 "TikTok n'a pas répondu à temps.\n"
@@ -393,10 +398,11 @@ def handle_message(message: dict) -> None:
     remember_message(sender, msg_type or "?", text)
     log.info("Message de %s (%s) : %r", sender, msg_type, text[:120])
 
-    url = extract_tiktok_url(text)
-    if not url:
+    found = extract_video_url(text)
+    if not found:
         send_text(sender, HELP_TEXT)
         return
+    source, url = found
 
     if not allow_rate(sender):
         log.info("Anti-spam : %s dépasse %s demandes/heure", sender, config.RATE_PER_HOUR)
@@ -422,7 +428,7 @@ def handle_message(message: dict) -> None:
 
     if not config.SINGLE_MESSAGE:
         send_text(sender, "⏳ Je prépare ta vidéo, patiente quelques secondes…")
-    threading.Thread(target=process, args=(sender, url), daemon=True).start()
+    threading.Thread(target=process, args=(sender, url, source), daemon=True).start()
 
 
 # --------------------------------------------------------------------------
@@ -493,14 +499,15 @@ def selftest():
     """
     if request.args.get("token") != config.VERIFY_TOKEN:
         abort(403)
-    url = extract_tiktok_url(request.args.get("url", ""))
-    if not url:
+    found = extract_video_url(request.args.get("url", ""))
+    if not found:
         abort(400)
+    source, url = found
 
     workdir = tempfile.mkdtemp(prefix="st_")
     started = time.time()
     try:
-        path = download_tiktok(url, workdir)
+        path = (download_x if source == "x" else download_tiktok)(url, workdir)
         downloaded = codec_summary(path)
         elapsed_dl = time.time() - started
 

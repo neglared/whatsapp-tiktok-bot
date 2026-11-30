@@ -41,17 +41,47 @@ _TIKTOK_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Reconnaît les liens X / Twitter (x.com, twitter.com, mobile.twitter.com...).
+_X_RE = re.compile(
+    r"https?://(?:[a-z0-9-]+\.)?(?:x|twitter)\.com/\S+",
+    re.IGNORECASE,
+)
+
 _TRAILING = ".,;:!?)]}'\"»"
+
+
+def _clean(match: re.Match | None) -> str | None:
+    if not match:
+        return None
+    return match.group(0).rstrip(_TRAILING)
 
 
 def extract_tiktok_url(text: str) -> str | None:
     """Extrait le premier lien TikTok présent dans un texte."""
     if not text:
         return None
-    match = _TIKTOK_RE.search(text)
-    if not match:
+    return _clean(_TIKTOK_RE.search(text))
+
+
+def extract_x_url(text: str) -> str | None:
+    """Extrait le premier lien X/Twitter présent dans un texte."""
+    if not text:
         return None
-    return match.group(0).rstrip(_TRAILING)
+    return _clean(_X_RE.search(text))
+
+
+def extract_video_url(text: str) -> tuple[str, str] | None:
+    """Retourne (source, url) pour le premier lien vidéo reconnu.
+
+    source vaut "tiktok" ou "x". TikTok est prioritaire s'il y a les deux.
+    """
+    url = extract_tiktok_url(text)
+    if url:
+        return "tiktok", url
+    url = extract_x_url(text)
+    if url:
+        return "x", url
+    return None
 
 
 def _ffmpeg_exe() -> str:
@@ -502,6 +532,30 @@ _STRATEGIES = (
 
 # Nom public, utilisé par le diagnostic du bot.
 STRATEGIES = _STRATEGIES
+
+
+def download_x(url: str, workdir: str) -> str:
+    """Télécharge la vidéo d'un post X/Twitter via yt-dlp."""
+    os.makedirs(workdir, exist_ok=True)
+    before = set(os.listdir(workdir))
+    try:
+        with yt_dlp.YoutubeDL(_ydl_options(workdir)) as ydl:
+            ydl.download([url])
+    except Exception as exc:  # noqa: BLE001
+        text = str(exc).lower()
+        if "no video could be found" in text:
+            raise RuntimeError("Ce post X ne contient pas de vidéo.") from exc
+        raise RuntimeError(f"X : {exc}") from exc
+
+    created = [f for f in os.listdir(workdir) if f not in before]
+    videos = [f for f in created if f.lower().endswith((".mp4", ".mkv", ".webm", ".mov"))]
+    if not videos:
+        raise RuntimeError("X : fichier vidéo introuvable après téléchargement.")
+    path = os.path.join(workdir, videos[0])
+    if os.path.getsize(path) < 20_000:
+        raise RuntimeError("X : vidéo téléchargée trop petite, probablement un échec.")
+    log.info("Téléchargement X réussi")
+    return path
 
 
 def download_tiktok(url: str, workdir: str) -> str:
