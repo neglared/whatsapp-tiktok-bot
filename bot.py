@@ -416,9 +416,9 @@ def handle_message(message: dict) -> None:
         return
 
     # Mode économie : pas de message d'attente, la vidéo arrive directement.
+    # Si le même lien revient, process() le renvoie depuis le cache en 1 seconde.
     if recently_sent(sender, url):
-        log.info("Même lien déjà envoyé à %s il y a moins de 5 min : on ignore", sender)
-        return
+        log.info("Même lien déjà envoyé à %s récemment : renvoi depuis le cache", sender)
 
     if not config.SINGLE_MESSAGE:
         send_text(sender, "⏳ Je prépare ta vidéo, patiente quelques secondes…")
