@@ -674,9 +674,15 @@ def verify() -> str:
 @app.post("/webhook")
 def webhook():
     if not signature_ok():
+        log.warning("Webhook REFUSÉ : signature invalide (APP_SECRET incorrect ?)")
         abort(403)
 
     data = request.get_json(silent=True) or {}
+    log.info(
+        "Webhook reçu : %d entrée(s), %d changement(s)",
+        len(data.get("entry", [])),
+        sum(len(e.get("changes", [])) for e in data.get("entry", [])),
+    )
     try:
         for entry in data.get("entry", []):
             for change in entry.get("changes", []):

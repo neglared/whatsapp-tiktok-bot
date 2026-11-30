@@ -20,4 +20,4 @@ RUN mkdir -p /app/work
 ENV PORT=8000
 EXPOSE 8000
 
-CMD ["sh", "-c", "gunicorn -w 1 -k gthread --threads 8 --timeout 600 -b 0.0.0.0:${PORT} bot:app"]
+CMD ["sh", "-c", "gunicorn -w 1 -k gthread --threads 8 --timeout 600 --access-logfile - --access-logformat '%(t)s %(r)s -> %(s)s' -b 0.0.0.0:${PORT} bot:app"]
