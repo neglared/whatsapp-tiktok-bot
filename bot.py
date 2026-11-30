@@ -535,6 +535,31 @@ def health_check() -> str:
     return f"ok | {QUOTA.summary()}"
 
 
+def _keep_awake() -> None:
+    """Empêche Render d'endormir le service.
+
+    L'offre gratuite met le service en veille après 15 minutes sans visite.
+    Pendant la veille, les webhooks de Meta n'arrivent pas : le client écrit
+    et ne reçoit jamais de réponse. En s'appelant lui-même toutes les
+    10 minutes, le bot reste éveillé (une fois réveillé).
+    """
+    base = (os.getenv("SELF_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip()
+    if not base:
+        return
+    url = base.rstrip("/") + "/health"
+    time.sleep(20)
+    while True:
+        try:
+            requests.get(url, timeout=20)
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(600)
+
+
+if os.getenv("KEEP_AWAKE", "1") not in ("0", "false", "no"):
+    threading.Thread(target=_keep_awake, daemon=True).start()
+
+
 @app.get("/probe")
 def probe():
     """Teste une URL depuis le serveur : /probe?token=...&url=...
