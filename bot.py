@@ -74,25 +74,10 @@ _SOURCES = "• TikTok\n• Instagram Reels\n• Facebook\n• X (Twitter)"
 MENU_TEXT = (
     "🇭🇹 📋 Meni\n\n"
     "Voye yon lien, mwen voye videyo a :\n" + _SOURCES + "\n\n"
-    "📸 Voye yon foto (figi nan mitan, fon klè) : mwen fè yon foto idantite.\n\n"
-    "Ekri :\n"
-    "• infos — resevwa anons yo\n"
-    "• stop infos — sispann\n"
-    "• parrain — pote yon zanmi\n\n"
     "🇫🇷 📋 Menu\n\n"
     "Envoie un lien, je renvoie la vidéo ici :\n" + _SOURCES + "\n\n"
-    "📸 Envoie une photo (visage au centre, fond clair) : je fais une photo d'identité.\n\n"
-    "Écris :\n"
-    "• infos — recevoir les annonces\n"
-    "• stop infos — arrêter\n"
-    "• parrain — parrainer un ami\n\n"
     "🇬🇧 📋 Menu\n\n"
-    "Send a link, I send the video here:\n" + _SOURCES + "\n\n"
-    "📸 Send a photo (face centered, plain background): I make an ID photo.\n\n"
-    "Write:\n"
-    "• infos — get announcements\n"
-    "• stop infos — stop\n"
-    "• parrain — refer a friend"
+    "Send a link, I send the video here:\n" + _SOURCES
 )
 
 OWNER_MENU = (
