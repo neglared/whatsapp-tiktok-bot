@@ -71,13 +71,10 @@ def tri(ht: str, fr: str, en: str) -> str:
 
 _SOURCES = "• TikTok\n• Instagram Reels\n• Facebook\n• X (Twitter)"
 
-MENU_TEXT = (
-    "🇭🇹 📋 Meni\n\n"
-    "Voye yon lien, mwen voye videyo a :\n" + _SOURCES + "\n\n"
-    "🇫🇷 📋 Menu\n\n"
-    "Envoie un lien, je renvoie la vidéo ici :\n" + _SOURCES + "\n\n"
-    "🇬🇧 📋 Menu\n\n"
-    "Send a link, I send the video here:\n" + _SOURCES
+MENU_TEXT = tri(
+    "Voye a Twitter.",
+    "Envoie sur Twitter.",
+    "Send to Twitter.",
 )
 
 OWNER_MENU = (
