@@ -248,7 +248,10 @@ def upload_media(path: str, mime: str = "video/mp4") -> str:
     return response.json()["id"]
 
 
-def send_video(to: str, media_id: str) -> bool:
+def send_video(to: str, media_id: str, caption: str = "") -> bool:
+    video = {"id": media_id}
+    if caption:
+        video["caption"] = caption[:1024]
     response = requests.post(
         f"{GRAPH}/{config.PHONE_NUMBER_ID}/messages",
         headers=_headers(),
@@ -256,7 +259,7 @@ def send_video(to: str, media_id: str) -> bool:
             "messaging_product": "whatsapp",
             "to": to,
             "type": "video",
-            "video": {"id": media_id},
+            "video": video,
         },
         timeout=120,
     )
@@ -345,7 +348,12 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
     known = cached_media(url)
     if known:
         log.info("Vidéo déjà en cache, renvoi direct")
-        if send_video(sender, known):
+        if send_video(
+            sender,
+            known,
+            f"Pataje +509 55056448. Zanmi w ekri : parrain {sender}\n"
+            f"Ou gen {CLIENTS.referral_count(sender)} zanmi.",
+        ):
             mark_sent(sender, url)
             done.set()
             _slots.release()
@@ -369,7 +377,11 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
             return
 
         media_id = upload_media(path, "video/mp4")
-        if not send_video(sender, media_id):
+        caption = (
+            f"Pataje +509 55056448. Zanmi w ekri : parrain {sender}\n"
+            f"Ou gen {CLIENTS.referral_count(sender)} zanmi."
+        )
+        if not send_video(sender, media_id, caption):
             # Deuxième chance : envoyer en fichier joint.
             media_id = upload_media(path, "video/mp4")
             if send_document(sender, media_id, os.path.basename(path)):
@@ -564,6 +576,11 @@ def _handle_client_command(sender: str, text: str) -> bool:
         if result == "ok":
             who = normalize_phone(raw)
             send_text(sender, f"Mèsi. Ou anrejistre anba {who}.")
+            if who and QUOTA.check() == quota.Quota.OK:
+                send_text(
+                    who,
+                    f"Yon zanmi vin ak ou. Ou gen {CLIENTS.referral_count(who)} zanmi.",
+                )
         elif result == "self":
             send_text(sender, "Ou pa ka mete pwòp nimewo w.")
         elif result == "already":
