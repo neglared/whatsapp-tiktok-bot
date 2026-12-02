@@ -64,18 +64,35 @@ CLIENTS = Clients(config.CLIENTS_FILE)
 # Nombre de téléchargements simultanés maximum.
 _slots = threading.Semaphore(3)
 
+def tri(ht: str, fr: str, en: str) -> str:
+    """Même message en créole, français et anglais, avec drapeaux."""
+    return f"🇭🇹 {ht}\n\n🇫🇷 {fr}\n\n🇬🇧 {en}"
+
+
+_SOURCES = "• TikTok\n• Instagram Reels\n• Facebook\n• X (Twitter)"
+
 MENU_TEXT = (
-    "📋 Meni\n\n"
-    "Voye yon lien, mwen voye videyo a :\n"
-    "• TikTok\n"
-    "• Instagram Reels\n"
-    "• Facebook\n"
-    "• X (Twitter)\n\n"
+    "🇭🇹 📋 Meni\n\n"
+    "Voye yon lien, mwen voye videyo a :\n" + _SOURCES + "\n\n"
     "📸 Voye yon foto (figi nan mitan, fon klè) : mwen fè yon foto idantite.\n\n"
     "Ekri :\n"
     "• infos — resevwa anons yo\n"
     "• stop infos — sispann\n"
-    "• parrain — pote yon zanmi"
+    "• parrain — pote yon zanmi\n\n"
+    "🇫🇷 📋 Menu\n\n"
+    "Envoie un lien, je renvoie la vidéo ici :\n" + _SOURCES + "\n\n"
+    "📸 Envoie une photo (visage au centre, fond clair) : je fais une photo d'identité.\n\n"
+    "Écris :\n"
+    "• infos — recevoir les annonces\n"
+    "• stop infos — arrêter\n"
+    "• parrain — parrainer un ami\n\n"
+    "🇬🇧 📋 Menu\n\n"
+    "Send a link, I send the video here:\n" + _SOURCES + "\n\n"
+    "📸 Send a photo (face centered, plain background): I make an ID photo.\n\n"
+    "Write:\n"
+    "• infos — get announcements\n"
+    "• stop infos — stop\n"
+    "• parrain — refer a friend"
 )
 
 OWNER_MENU = (
@@ -88,14 +105,16 @@ OWNER_MENU = (
 
 HELP_TEXT = MENU_TEXT
 
-DAILY_TEXT = (
-    "🌙 Le bot a atteint sa limite gratuite du jour.\n"
-    "Reviens demain : ça se remet à zéro à minuit (heure d'Haïti)."
+DAILY_TEXT = tri(
+    "🌙 Bot la rive nan limit gratis jounen an. Revini demen : li rekòmanse mezanwit (lè Ayiti).",
+    "🌙 Le bot a atteint sa limite gratuite du jour.\nReviens demain : ça se remet à zéro à minuit (heure d'Haïti).",
+    "🌙 The bot hit its free daily limit.\nCome back tomorrow: it resets at midnight (Haiti time).",
 )
 
-MONTHLY_TEXT = (
-    "🌙 Les 1 000 messages gratuits du mois sont épuisés.\n"
-    "Ça se remet à zéro le 1er du mois prochain (heure d'Haïti)."
+MONTHLY_TEXT = tri(
+    "🌙 1 000 mesaj gratis mwa a fini.\nLi rekòmanse le 1e mwa pwochen (lè Ayiti).",
+    "🌙 Les 1 000 messages gratuits du mois sont épuisés.\nÇa se remet à zéro le 1er du mois prochain (heure d'Haïti).",
+    "🌙 The 1,000 free messages for the month are used up.\nIt resets on the 1st of next month (Haiti time).",
 )
 
 # Anti-spam : horodatage des dernières demandes, par personne.
@@ -327,12 +346,26 @@ def _slow_ack(done: threading.Event, sender: str) -> None:
     if done.wait(config.SLOW_ACK_SECONDS):
         return
     log.info("Traitement long : message d'attente envoyé")
-    send_text(sender, "⏳ Ta vidéo arrive, encore quelques secondes…")
+    send_text(
+        sender,
+        tri(
+            "⏳ Videyo w ap vini, tann kèk segond…",
+            "⏳ Ta vidéo arrive, encore quelques secondes…",
+            "⏳ Your video is coming, a few more seconds…",
+        ),
+    )
 
 
 def process(sender: str, url: str, source: str = "tiktok") -> None:
     if not _slots.acquire(timeout=120):
-        send_text(sender, "⏳ Trop de demandes en même temps. Réessaie dans un instant.")
+        send_text(
+            sender,
+            tri(
+                "⏳ Twòp demann an menm tan. Reteye nan yon ti moman.",
+                "⏳ Trop de demandes en même temps. Réessaie dans un instant.",
+                "⏳ Too many requests at once. Try again in a moment.",
+            ),
+        )
         return
 
     # Si la vidéo met du temps (grosse vidéo, réseau lent), on rassure le client
@@ -364,7 +397,11 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
         if size_mb > config.MAX_MB:
             send_text(
                 sender,
-                "⚠️ Cette vidéo est trop lourde pour WhatsApp, même compressée.",
+                tri(
+                    "⚠️ Videyo sa a twò lou pou WhatsApp, menm konprese.",
+                    "⚠️ Cette vidéo est trop lourde pour WhatsApp, même compressée.",
+                    "⚠️ This video is too heavy for WhatsApp, even compressed.",
+                ),
             )
             return
 
@@ -382,42 +419,73 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
         log.exception("Échec du traitement")
         message = str(exc).lower()
         if "comfortable for some audiences" in message or "log in for access" in message:
-            reason = (
-                "🔒 Cette vidéo est classée « sensible » par TikTok.\n"
-                "Elle nécessite d'être connecté à un compte : impossible à télécharger.\n"
-                "Ce n'est pas un problème du bot."
+            reason = tri(
+                "🔒 Videyo sa a make « sensible » pa TikTok.\nLi bezwen koneksyon kont : pa kapab telechaje. Sa se pa pwoblèm bot la.",
+                "🔒 Cette vidéo est classée « sensible » par TikTok.\nElle nécessite d'être connecté à un compte : impossible à télécharger. Ce n'est pas un problème du bot.",
+                "🔒 This video is labeled « sensitive » by TikTok.\nIt needs a logged-in account: can't be downloaded. Not a bot problem.",
             )
         elif "cross_border" in message or "10231" in message:
-            reason = "Cette vidéo n'est pas accessible depuis notre serveur (restriction de pays)."
+            reason = tri(
+                "Videyo sa a pa disponib depi sèvè nou (restriksyon peyi).",
+                "Cette vidéo n'est pas accessible depuis notre serveur (restriction de pays).",
+                "This video isn't accessible from our server (country restriction).",
+            )
         elif "private" in message or "login" in message or "not available" in message:
-            reason = "Cette vidéo est privée, supprimée ou interdite dans cette région."
+            reason = tri(
+                "Videyo sa a prive, efase, oswa entèdi nan rejyon sa a.",
+                "Cette vidéo est privée, supprimée ou interdite dans cette région.",
+                "This video is private, deleted, or blocked in this region.",
+            )
         elif "aucun lien vidéo" in message:
-            reason = (
-                "Cette publication n'est pas une vidéo (diaporama de photos)\n"
-                "ou elle est réservée aux comptes connectés."
+            reason = tri(
+                "Piblikasyon sa a pa yon videyo (slideshow foto)\noswa li rezève pou kont konekte.",
+                "Cette publication n'est pas une vidéo (diaporama de photos)\nou elle est réservée aux comptes connectés.",
+                "This post isn't a video (photo slideshow)\nor it's reserved for logged-in accounts.",
             )
         elif "non compatible" in message:
-            reason = (
-                "Cette vidéo utilise un format que WhatsApp refuse (HEVC)\n"
-                "et la conversion a échoué. Réessaie avec une autre vidéo."
+            reason = tri(
+                "Videyo sa a itilize yon fòma WhatsApp refize (HEVC)\net konvèsyon an echwe. Reteye ak yon lòt videyo.",
+                "Cette vidéo utilise un format que WhatsApp refuse (HEVC)\net la conversion a échoué. Réessaie avec une autre vidéo.",
+                "This video uses a format WhatsApp refuses (HEVC)\nand conversion failed. Try another video.",
             )
         elif "ne contient pas de vidéo" in message:
-            reason = "Ce post X (Twitter) ne contient pas de vidéo."
+            reason = tri(
+                "Pòs X (Twitter) sa a pa gen videyo.",
+                "Ce post X (Twitter) ne contient pas de vidéo.",
+                "This X (Twitter) post has no video.",
+            )
         elif "post x inaccessible" in message or "not authorized" in message:
-            reason = "Ce post X est privé ou a été supprimé."
+            reason = tri(
+                "Pòs X sa a prive oswa efase.",
+                "Ce post X est privé ou a été supprimé.",
+                "This X post is private or was deleted.",
+            )
         elif "unsupported url" in message:
-            reason = "Ce lien n'est pas reconnu comme un lien valide."
+            reason = tri(
+                "Lyen sa a pa rekonet kòm yon lyen valid.",
+                "Ce lien n'est pas reconnu comme un lien valide.",
+                "This link isn't recognized as a valid link.",
+            )
         elif "pas de vidéo téléchargeable" in message or "no video formats" in message:
-            reason = "Cette publication n'a pas de vidéo téléchargeable."
+            reason = tri(
+                "Piblikasyon sa a pa gen videyo telechajab.",
+                "Cette publication n'a pas de vidéo téléchargeable.",
+                "This post has no downloadable video.",
+            )
         elif "timed out" in message or "timeout" in message or "transport" in message:
-            reason = (
-                "Le site n'a pas répondu à temps.\n"
-                "Renvoie le même lien : ça marche presque toujours au 2e essai."
+            reason = tri(
+                "Sit la pa reponn a tan.\nVoye menm lyen an : nou kapab travay 2yèm fwa.",
+                "Le site n'a pas répondu à temps.\nRenvoie le même lien : ça marche presque toujours au 2e essai.",
+                "The site didn't answer in time.\nSend the same link again: it usually works on the 2nd try.",
             )
         elif "404" in message or "not found" in message:
-            reason = "Cette vidéo n'existe plus."
+            reason = tri("Videyo sa a pa egziste ankò.", "Cette vidéo n'existe plus.", "This video no longer exists.")
         else:
-            reason = "Je n'ai pas réussi à télécharger cette vidéo. Réessaie dans un instant."
+            reason = tri(
+                "Mwen pa ka telechaje videyo sa a. Reteye nan yon ti moman.",
+                "Je n'ai pas réussi à télécharger cette vidéo. Réessaie dans un instant.",
+                "I couldn't download this video. Try again in a moment.",
+            )
         send_text(sender, f"❌ {reason}")
     finally:
         done.set()
@@ -432,7 +500,11 @@ def _is_owner(sender: str) -> bool:
 def _menu_for(sender: str) -> str:
     text = MENU_TEXT
     if config.CHANNEL_URL:
-        text += f"\n\n📢 Kanal :\n{config.CHANNEL_URL}"
+        text += tri(
+            f"\n\n📢 Kanal :\n{config.CHANNEL_URL}",
+            f"\n\n📢 Canal :\n{config.CHANNEL_URL}",
+            f"\n\n📢 Channel :\n{config.CHANNEL_URL}",
+        )
     if _is_owner(sender):
         text += OWNER_MENU
     return text
@@ -448,7 +520,11 @@ def _maybe_channel(sender: str) -> None:
         return
     if send_text(
         sender,
-        "📢 Anons ak nouvèl yo, yon sèl fwa :\n" + config.CHANNEL_URL,
+        tri(
+            "📢 Anons ak nouvèl yo, yon sèl fwa :\n" + config.CHANNEL_URL,
+            "📢 Annonces et nouvelles, une seule fois :\n" + config.CHANNEL_URL,
+            "📢 Announcements and news, only once:\n" + config.CHANNEL_URL,
+        ),
     ):
         CLIENTS.mark_channel(sender)
 
@@ -541,21 +617,35 @@ def _handle_client_command(sender: str, text: str) -> bool:
         return True
     if low in ("infos", "info"):
         if CLIENTS.opt_in(sender):
-            send_text(sender, "✅ Ou enskri. W ap resevwa anons yo.\nEkri « stop infos » pou sispann.")
+            send_text(sender, tri(
+                "✅ Ou enskri. W ap resevwa anons yo.\nEkri « stop infos » pou sispann.",
+                "✅ Tu es inscrit. Tu recevras les annonces.\nÉcris « stop infos » pour arrêter.",
+                "✅ You're subscribed. You'll get announcements.\nWrite « stop infos » to stop.",
+            ))
         else:
-            send_text(sender, "Ou deja enskri pou anons yo.\nEkri « stop infos » pou sispann.")
+            send_text(sender, tri(
+                "Ou deja enskri pou anons yo.\nEkri « stop infos » pou sispann.",
+                "Tu es déjà inscrit aux annonces.\nÉcris « stop infos » pour arrêter.",
+                "You're already subscribed to announcements.\nWrite « stop infos » to stop.",
+            ))
         return True
     if low in ("stop infos", "stop info", "sispann infos"):
         CLIENTS.opt_out(sender)
-        send_text(sender, "✅ Ou sispann resevwa anons yo.")
+        send_text(sender, tri(
+            "✅ Ou sispann resevwa anons yo.",
+            "✅ Tu ne recevras plus les annonces.",
+            "✅ You won't receive announcements anymore.",
+        ))
         return True
     if low in ("parrain", "parren"):
         count = CLIENTS.referral_count(sender)
         send_text(
             sender,
-            "🤝 Di yon zanmi ekri mesaj sa a :\n"
-            f"parrain {sender}\n\n"
-            f"Ou deja pote {count} zanmi.",
+            tri(
+                "🤝 Di yon zanmi ekri mesaj sa a :\n" f"parrain {sender}\n\n" f"Ou deja pote {count} zanmi.",
+                "🤝 Dis à un ami d'écrire ce message :\n" f"parrain {sender}\n\n" f"Tu as déjà amené {count} ami(s).",
+                "🤝 Tell a friend to write this message:\n" f"parrain {sender}\n\n" f"You already brought {count} friend(s).",
+            ),
         )
         return True
     if low.startswith("parrain ") or low.startswith("parren "):
@@ -563,13 +653,29 @@ def _handle_client_command(sender: str, text: str) -> bool:
         result = CLIENTS.set_referrer(sender, raw)
         if result == "ok":
             who = normalize_phone(raw)
-            send_text(sender, f"Mèsi. Ou anrejistre anba {who}.")
+            send_text(sender, tri(
+                f"Mèsi. Ou anrejistre anba {who}.",
+                f"Merci. Tu es enregistré sous {who}.",
+                f"Thanks. You're registered under {who}.",
+            ))
         elif result == "self":
-            send_text(sender, "Ou pa ka mete pwòp nimewo w.")
+            send_text(sender, tri(
+                "Ou pa ka mete pwòp nimewo w.",
+                "Tu ne peux pas mettre ton propre numéro.",
+                "You can't use your own number.",
+            ))
         elif result == "already":
-            send_text(sender, "Ou deja gen yon parrain.")
+            send_text(sender, tri(
+                "Ou deja gen yon parrain.",
+                "Tu as déjà un parrain.",
+                "You already have a referrer.",
+            ))
         else:
-            send_text(sender, "Nimewo a pa bon.\nEgzanp : parrain 50949097506")
+            send_text(sender, tri(
+                "Nimewo a pa bon.\nEgzanp : parrain 50949097506",
+                "Numéro invalide.\nExemple : parrain 50949097506",
+                "Invalid number.\nExample : parrain 50949097506",
+            ))
         return True
     return False
 
@@ -587,7 +693,11 @@ def _process_photo(sender: str, media_id: str) -> None:
             send_image(
                 sender,
                 media,
-                "Foto idantite 35×45 mm. Si figi a pa nan mitan, repran foto a fas, fon klè.",
+                tri(
+                    "Foto idantite 35×45 mm. Si figi a pa nan mitan, repran foto a fas, fon klè.",
+                    "Photo d'identité 35×45 mm. Si le visage n'est pas centré, reprends une photo de face, fond clair.",
+                    "ID photo 35×45 mm. If the face isn't centered, retake it front-on, plain background.",
+                ),
             )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -595,7 +705,11 @@ def _process_photo(sender: str, media_id: str) -> None:
         log.exception("Photo d'identité impossible")
         send_text(
             sender,
-            "❌ Mwen pa ka li foto sa a. Voye l kòm imaj, figi nan mitan, fon klè.",
+            tri(
+                "❌ Mwen pa ka li foto sa a. Voye l kòm imaj, figi nan mitan, fon klè.",
+                "❌ Je ne peux pas lire cette photo. Envoie-la comme image, visage centré, fond clair.",
+                "❌ I can't read this photo. Send it as an image, face centered, plain background.",
+            ),
         )
 
 
@@ -656,7 +770,11 @@ def handle_message(message: dict) -> None:
     if not allow_rate(sender):
         log.info("Anti-spam : %s dépasse %s demandes/heure", sender, config.RATE_PER_HOUR)
         if rate_warn_once(sender):
-            send_text(sender, "⏳ Doucement 🙂 Réessaie dans quelques minutes.")
+            send_text(sender, tri(
+                "⏳ Douseman 🙂 Reteye nan kèk minit.",
+                "⏳ Doucement 🙂 Réessaie dans quelques minutes.",
+                "⏳ Slow down 🙂 Try again in a few minutes.",
+            ))
         return
 
     state = QUOTA.check()
@@ -676,7 +794,11 @@ def handle_message(message: dict) -> None:
         log.info("Même lien déjà envoyé à %s récemment : renvoi depuis le cache", sender)
 
     if not config.SINGLE_MESSAGE:
-        send_text(sender, "⏳ Je prépare ta vidéo, patiente quelques secondes…")
+        send_text(sender, tri(
+            "⏳ M ap prepare videyo w, tann kèk segond…",
+            "⏳ Je prépare ta vidéo, patiente quelques secondes…",
+            "⏳ I'm preparing your video, a few seconds…",
+        ))
     threading.Thread(target=process, args=(sender, url, source), daemon=True).start()
     _maybe_channel(sender)
 
