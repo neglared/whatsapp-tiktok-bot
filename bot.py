@@ -525,6 +525,14 @@ def _quota_blocked(sender: str) -> bool:
 
 def _handle_owner_command(sender: str, text: str) -> bool:
     low = " ".join(text.lower().split())
+    if low in ("nouveaux", "new", "stats", "statistiques", "combien", "nouveaux numeros", "nouveaux numéros"):
+        s = CLIENTS.stats()
+        send_text(sender, tri(
+            f"📊 Noumero ki ekri bot la\n\nTotal nimewo inik : {s['total']}\nNouvo nan 24h : {s['new_24h']}\nNouvo nan 7 jou : {s['new_7d']}\nAktif nan 24h : {s['active_24h']}\nEnskri infos : {s['subscribed']}\n\nKonte soti nan dosye lokal. Si bot la redeploye, konte a ka rekòmanse.",
+            f"📊 Numéros qui ont écrit au bot\n\nTotal de numéros uniques : {s['total']}\nNouveaux en 24 h : {s['new_24h']}\nNouveaux en 7 jours : {s['new_7d']}\nActifs en 24 h : {s['active_24h']}\nInscrits infos : {s['subscribed']}\n\nCompté depuis le fichier local. Si le bot est redéployé, le compte peut repartir à zéro.",
+            f"📊 Numbers that wrote to the bot\n\nTotal unique numbers : {s['total']}\nNew in 24h : {s['new_24h']}\nNew in 7 days : {s['new_7d']}\nActive in 24h : {s['active_24h']}\nSubscribed infos : {s['subscribed']}\n\nCounted from the local file. If the bot is redeployed, the count can reset.",
+        ))
+        return True
     if low in ("parrains", "parrainages"):
         rows = CLIENTS.ranking()
         if not rows:
@@ -832,6 +840,14 @@ def remember_meta(value: dict) -> None:
         _last_meta.update(meta)
         _last_meta["seen_at"] = time.time()
     log.info("Meta metadata : %s", meta)
+
+
+@app.get("/stats")
+def stats_info():
+    """Nombre de numéros uniques ayant écrit au bot (protégé par VERIFY_TOKEN)."""
+    if request.args.get("token") != config.VERIFY_TOKEN:
+        abort(403)
+    return CLIENTS.stats()
 
 
 @app.get("/meta")

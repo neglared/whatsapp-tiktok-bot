@@ -72,6 +72,39 @@ class Clients:
             self._save()
             return new
 
+    def stats(self) -> dict:
+        """Combien de numéros uniques ont écrit, et combien sont nouveaux."""
+        now = time.time()
+        with _lock:
+            seen = [
+                float(rec.get("first_seen") or 0)
+                for rec in self._data["clients"].values()
+                if isinstance(rec, dict) and rec.get("first_seen")
+            ]
+            active = [
+                float(rec.get("last_seen") or 0)
+                for rec in self._data["clients"].values()
+                if isinstance(rec, dict) and rec.get("last_seen")
+            ]
+            subscribed = sum(
+                1
+                for rec in self._data["clients"].values()
+                if isinstance(rec, dict) and rec.get("infos")
+            )
+            total = len(seen)
+            new_24h = sum(1 for ts in seen if now - ts < 24 * 3600)
+            new_7d = sum(1 for ts in seen if now - ts < 7 * 24 * 3600)
+            new_30d = sum(1 for ts in seen if now - ts < 30 * 24 * 3600)
+            active_24h = sum(1 for ts in active if now - ts < 24 * 3600)
+            return {
+                "total": total,
+                "new_24h": new_24h,
+                "new_7d": new_7d,
+                "new_30d": new_30d,
+                "active_24h": active_24h,
+                "subscribed": subscribed,
+            }
+
     def channel_pending(self, sender: str) -> bool:
         with _lock:
             return not self._rec(sender).get("channel_sent")
