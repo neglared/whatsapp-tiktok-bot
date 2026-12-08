@@ -72,9 +72,9 @@ def tri(ht: str, fr: str, en: str) -> str:
 _SOURCES = "• TikTok\n• Instagram Reels\n• Facebook\n• X (Twitter)"
 
 MENU_TEXT = tri(
-    "Voye a Twitter.",
-    "Envoie sur Twitter.",
-    "Send to Twitter.",
+    "Voye yon lien. Mwen telechaje videyo TikTok san logo ak videyo Facebook.",
+    "Envoie un lien. Je télécharge les vidéos TikTok sans logo et les vidéos Facebook.",
+    "Send a link. I download TikTok videos without logo and Facebook videos.",
 )
 
 OWNER_MENU = (
@@ -88,7 +88,8 @@ OWNER_MENU = (
 HELP_TEXT = MENU_TEXT
 
 INVALID_TEXT = tri(
-    "🔴 Sentaks pa bon. Voye yon lyen konplè ki kòmanse pa `https://`.\n\n"
+    "🔴 Sentaks pa bon. Nou isit pou telechaje videyo TikTok san logo ak videyo Facebook.\n"
+    "Voye yon lyen konplè ki kòmanse pa `https://`.\n\n"
     "Egzanp :\n"
     "`https://vt.tiktok.com/ZSsPXo9ds/`\n"
     "`https://www.tiktok.com/@compte/video/1234567890`\n"
@@ -96,7 +97,8 @@ INVALID_TEXT = tri(
     "`https://x.com/compte/status/1234567890`\n\n"
     "Sit aksepte : TikTok, Instagram Reels, Facebook, X (Twitter).\n"
     "Ekri `menu`.",
-    "🔴 Syntaxe incorrecte. Envoie un lien complet qui commence par `https://`.\n\n"
+    "🔴 Syntaxe incorrecte. On est là pour télécharger des vidéos TikTok sans logo et des vidéos Facebook.\n"
+    "Envoie un lien complet qui commence par `https://`.\n\n"
     "Exemples :\n"
     "`https://vt.tiktok.com/ZSsPXo9ds/`\n"
     "`https://www.tiktok.com/@compte/video/1234567890`\n"
@@ -104,7 +106,8 @@ INVALID_TEXT = tri(
     "`https://x.com/compte/status/1234567890`\n\n"
     "Sites acceptés : TikTok, Instagram Reels, Facebook, X (Twitter).\n"
     "Écris `menu`.",
-    "🔴 Wrong syntax. Send a complete link starting with `https://`.\n\n"
+    "🔴 Wrong syntax. We're here to download TikTok videos without logo and Facebook videos.\n"
+    "Send a complete link starting with `https://`.\n\n"
     "Examples :\n"
     "`https://vt.tiktok.com/ZSsPXo9ds/`\n"
     "`https://www.tiktok.com/@compte/video/1234567890`\n"
