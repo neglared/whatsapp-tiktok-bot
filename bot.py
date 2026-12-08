@@ -87,6 +87,33 @@ OWNER_MENU = (
 
 HELP_TEXT = MENU_TEXT
 
+INVALID_TEXT = tri(
+    "🔴 Sentaks pa bon. Voye yon lyen konplè ki kòmanse pa `https://`.\n\n"
+    "Egzanp :\n"
+    "`https://vt.tiktok.com/ZSsPXo9ds/`\n"
+    "`https://www.tiktok.com/@compte/video/1234567890`\n"
+    "`https://www.instagram.com/reel/ABC123/`\n"
+    "`https://x.com/compte/status/1234567890`\n\n"
+    "Sit aksepte : TikTok, Instagram Reels, Facebook, X (Twitter).\n"
+    "Ekri `menu`.",
+    "🔴 Syntaxe incorrecte. Envoie un lien complet qui commence par `https://`.\n\n"
+    "Exemples :\n"
+    "`https://vt.tiktok.com/ZSsPXo9ds/`\n"
+    "`https://www.tiktok.com/@compte/video/1234567890`\n"
+    "`https://www.instagram.com/reel/ABC123/`\n"
+    "`https://x.com/compte/status/1234567890`\n\n"
+    "Sites acceptés : TikTok, Instagram Reels, Facebook, X (Twitter).\n"
+    "Écris `menu`.",
+    "🔴 Wrong syntax. Send a complete link starting with `https://`.\n\n"
+    "Examples :\n"
+    "`https://vt.tiktok.com/ZSsPXo9ds/`\n"
+    "`https://www.tiktok.com/@compte/video/1234567890`\n"
+    "`https://www.instagram.com/reel/ABC123/`\n"
+    "`https://x.com/compte/status/1234567890`\n\n"
+    "Accepted sites : TikTok, Instagram Reels, Facebook, X (Twitter).\n"
+    "Write `menu`.",
+)
+
 DAILY_TEXT = tri(
     "🌙 Bot la rive nan limit gratis jounen an. Revini demen : li rekòmanse mezanwit (lè Ayiti).",
     "🌙 Le bot a atteint sa limite gratuite du jour.\nReviens demain : ça se remet à zéro à minuit (heure d'Haïti).",
@@ -479,6 +506,13 @@ def _is_owner(sender: str) -> bool:
     return sender == config.OWNER_NUMBER
 
 
+def _syntax_for(sender: str) -> str:
+    text = INVALID_TEXT
+    if _is_owner(sender):
+        text += OWNER_MENU
+    return text
+
+
 def _menu_for(sender: str) -> str:
     text = MENU_TEXT
     if config.CHANNEL_URL:
@@ -748,7 +782,9 @@ def handle_message(message: dict) -> None:
 
     found = extract_video_url(text)
     if not found:
-        if not _is_owner(sender) and CLIENTS.should_send_absence(sender):
+        if text.strip():
+            send_text(sender, _syntax_for(sender))
+        elif not _is_owner(sender) and CLIENTS.should_send_absence(sender):
             if send_text(sender, CLIENTS.absence()):
                 CLIENTS.mark_absence(sender)
         else:
