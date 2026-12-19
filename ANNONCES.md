@@ -1,101 +1,133 @@
-# Annonces prêtes pour la chaîne WhatsApp
+# La chaîne WhatsApp : création et messages prêts
 
-Copie-colle ces messages dans ta chaîne. Ils sont gratuits : **ils ne consomment aucun des 1 000 messages du bot.**
-
----
-
-## 1. Bienvenue (à épingler)
-
-```
-👋 Bienvenue sur la chaîne du bot TikTok.
-
-Ici j'annonce :
-✅ les remises à zéro du quota
-🔧 les maintenances
-🎉 les nouvelles fonctions
-
-Pour télécharger une vidéo : envoie simplement le lien TikTok au bot, en privé.
-```
+Meta ne permet pas de créer une chaîne depuis l'API. Ça se fait en 30 secondes dans l'application WhatsApp, sur ton téléphone. Les textes ci-dessous sont à copier-coller.
 
 ---
 
-## 2. Comment utiliser (à épingler aussi)
+## 1. Créer la chaîne
+
+1. Ouvre WhatsApp → onglet **Actus** (en bas, l'icône cercle).
+2. Appuie sur **+** → **Nouvelle chaîne**.
+3. Colle le **nom** et la **description** ci-dessous.
+4. Appuie sur **Créer**.
+5. Dans la chaîne : **⋯** → **Partager** → **Copier le lien**.
+6. Envoie-moi ce lien : je le mets dans le bot (`CHANNEL_URL`).
+
+### Nom de la chaîne (choisis un)
 
 ```
-📌 COMMENT UTILISER LE BOT
-
-1️⃣ Copie le lien d'une vidéo TikTok
-2️⃣ Colle-le dans la discussion du bot
-3️⃣ La vidéo arrive en quelques secondes
-
-✅ Les liens courts (vm.tiktok.com) marchent aussi
-✅ Sans filigrane
-❌ Pas de diaporamas de photos
-❌ Pas de vidéos privées
+Telechaje Videyo
+```
+ou
+```
+Video Downloader
 ```
 
----
-
-## 3. Règles
+### Description de la chaîne
 
 ```
-📏 LES RÈGLES
+Videyo TikTok san logo, videyo Facebook, Instagram ak X.
+Yon sèl kote pou tout mizajou bot la.
+```
 
-• 1 lien = 1 vidéo
-• Pas de spam : 20 demandes par heure maximum
-• Les vidéos privées ou sensibles ne peuvent pas être téléchargées
-• Le bot est gratuit — merci de ne pas partager le numéro partout
+Version française, si tu préfères :
+
+```
+Vidéos TikTok sans logo, vidéos Facebook, Instagram et X.
+Toutes les nouvelles du bot, au même endroit.
 ```
 
 ---
 
-## 4. Remise à zéro du quota (le 1er du mois)
+## 2. Les 3 premiers posts (à épingler)
+
+### Post 1 — Bienvenue
 
 ```
-✅ C'EST REPARTI
+👋 Byenveni sou kanal la.
 
-Le quota du mois est remis à zéro.
-Le bot est de nouveau actif, tu peux envoyer tes liens. 🎬
+Isit la w ap jwenn :
+✅ videyo TikTok san logo
+✅ videyo Facebook, Instagram ak X
+🔧 mizajou ak antretyen bot la
+
+Pou telechaje : voye yon lyen bay bot la an prive.
+```
+
+### Post 2 — Kijan pou itilize
+
+```
+📌 KIJAN POU ITILIZE BOT LA
+
+1️⃣ Kopye lyen yon videyo
+2️⃣ Kole l nan diskisyon bot la
+3️⃣ Videyo a rive nan kèk segonn
+
+✅ TikTok san logo
+✅ Facebook, Instagram Reels, X (Twitter)
+❌ Videyo prive oswa « sansib »
+```
+
+### Post 3 — Règ
+
+```
+📏 RÈG
+
+• 1 lyen = 1 videyo
+• Pa fè spam : 20 demand pa èdtan
+• Videyo prive oswa sansib pa ka telechaje
+• Bot la gratis
 ```
 
 ---
 
-## 5. Quota épuisé (à poster quand le bot ne répond plus)
+## 3. Posts d'entretien
+
+### Remise à zéro du quota (le 1er du mois)
 
 ```
-🌙 QUOTA ATTEINT
+✅ NOU REPATI
 
-Les 1 000 messages gratuits du mois sont épuisés.
-Le bot reprend le 1er du mois prochain.
-
-Merci de ta patience 🙏
+Kota mwa a remèt a zewo.
+Bot la aktif ankò, ou mèt voye lyen w yo. 🎬
 ```
 
----
-
-## 6. Maintenance
+### Quota épuisé (quand le bot ne répond plus)
 
 ```
-🔧 MAINTENANCE
+🌙 KOTA ATEN
 
-Le bot est en maintenance pour quelques minutes.
-Je te préviens ici dès que c'est de nouveau en ligne.
+1 000 mesaj gratis mwa a fini.
+Bot la rekòmanse premye jou mwa k ap vini an.
+
+Mèsi pou pasyans ou 🙏
+```
+
+### Maintenance
+
+```
+🔧 ANTRE TÈN
+
+Bot la nan antretyen pou kèk minit.
+M ap di w isit la lè l tounen anliy.
 ```
 
 ---
 
 ## Quand poster quoi
 
-| Moment | Message |
+| Moment | Post |
 |---|---|
-| Le 1er du mois | n° 4 |
-| Quand le bot se tait | n° 5 |
-| Avant une mise à jour | n° 6 |
-| Nouveau client | n° 1 + n° 2 |
-| Rappel occasionnel | n° 3 |
+| Le 1er du mois | Remise à zéro |
+| Quand le bot se tait | Quota épuisé |
+| Avant une mise à jour | Maintenance |
+| Nouvel abonné | Posts 1 et 2 (épinglés) |
+
+Rappel : poster dans la chaîne **ne consomme aucun** des 1 000 messages du bot.
 
 ---
 
 ## Où mettre le lien de la chaîne
 
-Dans la **description du profil** du bot (gratuit), et dans la variable `CHANNEL_URL` du fichier `.env` : le lien s'ajoute alors automatiquement au message d'aide.
+1. Dans la **description du profil** du bot (gratuit).
+2. Dans la variable `CHANNEL_URL` sur Render : le lien s'ajoute alors automatiquement à la réponse `menu`.
