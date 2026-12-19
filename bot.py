@@ -279,7 +279,10 @@ def upload_media(path: str, mime: str = "video/mp4") -> str:
     return response.json()["id"]
 
 
-def send_video(to: str, media_id: str) -> bool:
+def send_video(to: str, media_id: str, caption: str = "") -> bool:
+    video = {"id": media_id}
+    if caption:
+        video["caption"] = caption[:1024]
     response = requests.post(
         f"{GRAPH}/{config.PHONE_NUMBER_ID}/messages",
         headers=_headers(),
@@ -287,7 +290,7 @@ def send_video(to: str, media_id: str) -> bool:
             "messaging_product": "whatsapp",
             "to": to,
             "type": "video",
-            "video": {"id": media_id},
+            "video": video,
         },
         timeout=120,
     )
@@ -331,7 +334,10 @@ def download_wa_media(media_id: str) -> bytes:
     return data.content
 
 
-def send_document(to: str, media_id: str, filename: str) -> bool:
+def send_document(to: str, media_id: str, filename: str, caption: str = "") -> bool:
+    document = {"id": media_id, "filename": filename}
+    if caption:
+        document["caption"] = caption[:1024]
     response = requests.post(
         f"{GRAPH}/{config.PHONE_NUMBER_ID}/messages",
         headers=_headers(),
@@ -339,7 +345,7 @@ def send_document(to: str, media_id: str, filename: str) -> bool:
             "messaging_product": "whatsapp",
             "to": to,
             "type": "document",
-            "document": {"id": media_id, "filename": filename},
+            "document": document,
         },
         timeout=120,
     )
@@ -390,7 +396,7 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
     known = cached_media(url)
     if known:
         log.info("Vidéo déjà en cache, renvoi direct")
-        if send_video(sender, known):
+        if send_video(sender, known, _video_caption()):
             mark_sent(sender, url)
             done.set()
             _slots.release()
@@ -418,10 +424,10 @@ def process(sender: str, url: str, source: str = "tiktok") -> None:
             return
 
         media_id = upload_media(path, "video/mp4")
-        if not send_video(sender, media_id):
+        if not send_video(sender, media_id, _video_caption()):
             # Deuxième chance : envoyer en fichier joint.
             media_id = upload_media(path, "video/mp4")
-            if send_document(sender, media_id, os.path.basename(path)):
+            if send_document(sender, media_id, os.path.basename(path), _video_caption()):
                 mark_sent(sender, url)
         else:
             cache_media(url, media_id)
@@ -529,23 +535,26 @@ def _menu_for(sender: str) -> str:
     return text
 
 
+VIDEO_CAPTION_TEXT = tri(
+    "📢 Sonje swiv channel WhatsApp ofisyèl la pou jwenn nimewo a si WhatsApp bloke l.",
+    "📢 Pense à suivre la chaîne WhatsApp officielle pour retrouver le numéro si WhatsApp le bloque.",
+    "📢 Remember to follow the official WhatsApp channel to find the number if WhatsApp blocks it.",
+)
+
+
+def _video_caption() -> str:
+    """Légende collée à chaque vidéo : aucun message en plus, donc aucun quota."""
+    if not config.CHANNEL_URL:
+        return ""
+    return VIDEO_CAPTION_TEXT + "\n" + config.CHANNEL_URL
+
+
 def _maybe_channel(sender: str) -> None:
-    """Une seule fois par client, et seulement si le lien du canal est configuré."""
-    if not config.CHANNEL_URL or _is_owner(sender):
-        return
-    if not CLIENTS.channel_pending(sender):
-        return
-    if QUOTA.check() != quota.Quota.OK:
-        return
-    if send_text(
-        sender,
-        tri(
-            "📢 Anons ak nouvèl yo, yon sèl fwa :\n" + config.CHANNEL_URL,
-            "📢 Annonces et nouvelles, une seule fois :\n" + config.CHANNEL_URL,
-            "📢 Announcements and news, only once:\n" + config.CHANNEL_URL,
-        ),
-    ):
-        CLIENTS.mark_channel(sender)
+    """Le lien du canal voyage dans la légende des vidéos et dans `menu`.
+
+    On n'envoie donc plus de message séparé : ça garde le quota intact.
+    """
+    return
 
 
 def _quota_blocked(sender: str) -> bool:
